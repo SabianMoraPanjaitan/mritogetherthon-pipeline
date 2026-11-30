@@ -217,7 +217,16 @@ def main(
     # ║
     # ║  It returns 3 objects: the pulse, the slice-select gradient and the rephaser.
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    rfexc, gz_ex, gzr_ex = TODO('2.1')
+    rfexc, gz_ex, gzr_ex = pp.make_sinc_pulse(
+        flip_angle=np.pi / 2,             # 90° in radians
+        duration=3e-3,                    # 3 ms, your choice
+        time_bw_product=4,                # your choice
+        apodization=0.5,                  # Hanning-style window, your choice
+        slice_thickness=slice_thickness,
+        return_gz=True,
+        use='excitation',
+        system=system,
+    )
 
 
     # 2b) 180° refocusing, 1st try: the same sinc recipe with flip angle 180°
@@ -230,7 +239,17 @@ def main(
     # ║  use='refocusing'. Duration, TBW and apodization: your choice again.
     # ║  The 3rd return value (rephaser) is not needed:   rfref_sinc, gz_ref_sinc, _ = ...
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    rfref_sinc, gz_ref_sinc, _ = TODO('2.2')
+    rfref_sinc, gz_ref_sinc, _ = pp.make_sinc_pulse(
+        flip_angle=np.pi,
+        phase_offset=np.pi / 2,
+        duration=6e-3,
+        time_bw_product=5,
+        apodization=0.5,
+        slice_thickness=slice_thickness,
+        return_gz=True,
+        use='refocusing',
+        system=system,
+    )
 
 
     # 2c) 180° refocusing, 2nd try: an SLR pulse
@@ -247,7 +266,18 @@ def main(
     # ╔═══ TODO 2.3 ════════════════════════════════════════════════════════════════════════
     # ║  SLR 180° pulse with the SAME duration and TBW as your sinc 180° -> a fair comparison
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    rfref_slr, gz_ref_slr, _ = TODO('2.3')
+    rfref_slr, gz_ref_slr, _ = sigpy_n_seq(
+        flip_angle=np.pi,
+        duration=6e-3,
+        time_bw_product=5,
+        phase_offset=np.pi / 2,
+        slice_thickness=slice_thickness,
+        return_gz=True,
+        use='refocusing',
+        system=system,
+        pulse_cfg=pp.SigpyPulseOpts(pulse_type='slr', ptype='se'),
+        plot=False,
+    )
 
 
     # 2d) Wider refocusing slice
@@ -267,9 +297,9 @@ def main(
     # ║  choose gzScale (try a few values with the plot of 2e) and scale the slice-select
     # ║  gradients of BOTH 180° pulses with it                      (pp.scale_grad)
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    gzScale = TODO('2.4 gzScale')
-    gz_ref_sinc = TODO('2.4 sinc')
-    gz_ref_slr = TODO('2.4 slr')
+    gzScale = 0.6
+    gz_ref_sinc = pp.scale_grad(gz_ref_sinc, gzScale)
+    gz_ref_slr = pp.scale_grad(gz_ref_slr, gzScale)
 
     # ┌─── QUESTION 2.4 ────────────────────────────────────────────────────────────────────
     # │  Why is it fine to scale only the gradient and not the RF pulse?
@@ -292,7 +322,7 @@ def main(
     # ╔═══ TODO 2.5 ════════════════════════════════════════════════════════════════════════
     # ║  the winner is used in the sequence:   rfref, gz_ref = ...
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    rfref, gz_ref = TODO('2.5')
+    rfref, gz_ref = rfref_slr, gz_ref_slr
 
 
     # 2f) Peak B1 check
@@ -304,7 +334,7 @@ def main(
         # ╔═══ TODO 2.6 ════════════════════════════════════════════════════════════════════════
         # ║  peak B1 in Tesla: the largest |rf.signal| (in Hz), divided by gamma (system.gamma, Hz/T)
         # ╚═════════════════════════════════════════════════════════════════════════════════════
-        b1Peak = TODO('2.6')
+        b1Peak = np.max(np.abs(rf.signal)) / system.gamma
         print(f'{name}: peak B1 = {b1Peak * 1e6:.1f} uT, slice gradient {gz.amplitude / system.gamma * 1e3:.1f} mT/m')
         if b1Peak > 20e-6:
             print(f'  WARNING: {name} pulse exceeds 20 uT')
@@ -353,8 +383,8 @@ def main(
     # ║  on the gradient raster:  np.round(x / rast) * rast
     # ║  (later: try other values and watch "RO:", "echo spacing" and "TE min" in the console)
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    bwPixel = TODO('3.0 bwPixel')                   # [Hz/pixel]
-    roDur = TODO('3.0 roDur')                       # [s]
+    bwPixel = 1920                   # [Hz/pixel]
+    roDur = np.round(1 / bwPixel / rast) * rast                       # [s]
 
     # fov: one value (square) or (fov_x, fov_y)
     fovX, fovY = (fov, fov) if np.isscalar(fov) else fov
@@ -362,9 +392,9 @@ def main(
     # ╔═══ TODO 3.1 ════════════════════════════════════════════════════════════════════════
     # ║  k-space steps in 1/m (formulas just above)
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    xBlip = TODO('3.1 xBlip')     # delta k_x
-    yBlip = TODO('3.1 yBlip')     # delta k_y
-    xRO = TODO('3.1 xRO')         # k-space extent of one readout line
+    xBlip = 1 / fovX     # delta k_x
+    yBlip = 1 / fovY     # delta k_y
+    xRO = n_x / fovX         # k-space extent of one readout line
 
 
     # 3a) PE blip
@@ -394,13 +424,13 @@ def main(
     # ╔═══ TODO 3.2a ═══════════════════════════════════════════════════════════════════════
     # ║  shortest blip duration T from the triangle drawing (area yBlip, slew system.max_slew)
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    byDur = TODO('3.2a')
+    byDur = 2 * np.sqrt(yBlip / system.max_slew)
     byDur = np.ceil(byDur / rast / 2) * rast * 2          # round up to 2 x raster (given)
 
     # ╔═══ TODO 3.2b ═══════════════════════════════════════════════════════════════════════
     # ║  the blip: pp.make_trapezoid on channel 'y' with the area (sign!) and the duration byDur
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    by = TODO('3.2b')
+    by = pp.make_trapezoid(channel='y', area=-yBlip, duration=byDur, system=system)
     print(f'blip duration: {byDur * 1e6:.0f} us')
 
 
@@ -471,18 +501,18 @@ def main(
     # ║  Check: "RO: ... mT/m" in the console must stay below max_grad, and check_seq.py tests that
     # ║  every line covers -kx,max ... +kx,max.
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    roFlat = TODO('3.3 roFlat')
-    sRamp = TODO('3.3 sRamp')
-    roAmp = TODO('3.3 roAmp 1st guess')
-    roRise = TODO('3.3 roRise')
-    roAmp = TODO('3.3 roAmp')
-    ro = TODO('3.3 ro')
+    roFlat = np.round(roDur * (1 - ramp_sampling / 100) / rast) * rast
+    sRamp = (roDur - roFlat) / 2
+    roAmp = (xRO + system.max_slew * sRamp**2) / roDur
+    roRise = max(np.ceil(roAmp / system.max_slew / rast - 1e-9), np.ceil((sRamp + byDur / 2) / rast - 1e-9)) * rast
+    roAmp = xRO / (roDur - sRamp**2 / roRise)
+    ro = pp.make_trapezoid(channel='x', amplitude=roAmp, rise_time=roRise, flat_time=roFlat, system=system)
     # every 2nd line runs in the opposite direction: same trapezoid with negative sign
 
     # ╔═══ TODO 3.3e ═══════════════════════════════════════════════════════════════════════
     # ║  roNeg = ro with the opposite sign (you already used the function in STEP 2)
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    roNeg = TODO('3.3e')
+    roNeg = pp.scale_grad(ro, -1)
     # one line = one RO trapezoid. The lines follow each other without gaps, so the duration of one
     # trapezoid is the echo spacing (time between two neighbouring k-space lines).
     dRO = pp.calc_duration(ro)
@@ -514,13 +544,13 @@ def main(
     # ║  number of ADC samples (Nyquist on the flat top, see above), rounded UP to a multiple of 4
     # ║  -> must be an int:  int(np.ceil(x / 4)) * 4
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    adcSamples = TODO('3.4a')
+    adcSamples = int(np.ceil(roDur / (xBlip / ro.amplitude) / 4)) * 4
     adcDwell = np.floor(roDur / adcSamples * 1e7) * 1e-7      # on the 100 ns raster (given)
 
     # ╔═══ TODO 3.4b ═══════════════════════════════════════════════════════════════════════
     # ║  the ADC: pp.make_adc(num_samples=..., dwell=..., system=system)
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    adc = TODO('3.4b')
+    adc = pp.make_adc(num_samples=adcSamples, dwell=adcDwell, system=system)
     #     Center the ADC on the RO gradient, so that kx = 0 is in the middle of the samples
     #     (see the drawing in the RO step above: center line, adc.delay):
     #
@@ -536,7 +566,7 @@ def main(
     # ║  ADC start relative to the start of ro (adc.delay in the RO drawing of 3b)
     # ║  ro.rise_time, ro.flat_time, adcDwell, adcSamples
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    adc.delay = TODO('3.4c')
+    adc.delay = ro.rise_time + ro.flat_time / 2 - adcDwell * adcSamples / 2
     adc.delay = round(adc.delay * 1e6) * 1e-6
     onRamp = max(0, adcSamples * adcDwell - ro.flat_time) / (adcSamples * adcDwell)
     print(f'ADC: {adcSamples} samples, dwell {adcDwell * 1e6:.2f} us, {onRamp * 100:.0f} % on ramps')
@@ -598,7 +628,7 @@ def main(
     # ║  byDownUp: both halves in ONE waveform, for all middle lines       (pp.add_gradients)
     # ║  pp.add_gradients takes a list/tuple of gradients and system=system
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    byDownUp = TODO('3.5')
+    byDownUp = pp.add_gradients((byDown, byUp), system=system)
 
     # ┌─── QUESTION 3.5 ────────────────────────────────────────────────────────────────────
     # │  Why must the half blips lie on the UNSAMPLED part of the ramps?
@@ -632,8 +662,8 @@ def main(
     # ╔═══ TODO 4.1 ════════════════════════════════════════════════════════════════════════
     # ║  measured lines (an int!) and lines BEFORE ky = 0  (check: 48 and 15 for the defaults)
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    nYmeas = TODO('4.1 nYmeas')
-    nYpre = TODO('4.1 nYpre')
+    nYmeas = int(round(part_fourier * n_y))
+    nYpre = nYmeas - nYpost
     if nYpre < 0:
         raise ValueError(f'part_fourier = {part_fourier} too small, minimum is {nYpost / n_y:.3f}')
     print(f'PE lines: {nYmeas} of {n_y} (partial Fourier {part_fourier}), {nYpre} before k-space center')
@@ -693,14 +723,14 @@ def main(
     # ║  pp.make_trapezoid with ONLY channel, area and system -> the shortest possible gradient
     # ║  (every gradient object knows its area: ro.area)
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    roPre = TODO('4.2')
+    roPre = pp.make_trapezoid(channel='x', area=-ro.area / 2, system=system)
     byPre = None
     if nYpre > 0:
 
         # ╔═══ TODO 4.3 ════════════════════════════════════════════════════════════════════════
         # ║  phase prephaser: ky from 0 up to the first measured line (sign!), shortest gradient
         # ╚═════════════════════════════════════════════════════════════════════════════════════
-        byPre = TODO('4.3')
+        byPre = pp.make_trapezoid(channel='y', area=nYpre * yBlip, system=system)
         roPre, byPre = pp.align(right=roPre, left=byPre)
         byPre = pp.make_trapezoid(channel='y', area=byPre.area, duration=pp.calc_duration(roPre, byPre), system=system)
     prePhasers = [g for g in (roPre, byPre) if g is not None]
@@ -756,23 +786,23 @@ def main(
         # ╔═══ TODO 5.1 ════════════════════════════════════════════════════════════════════════
         # ║  navigator prephaser: kx from 0 to -kx,max (same area as roPre, but no ky part)
         # ╚═════════════════════════════════════════════════════════════════════════════════════
-        navPre = TODO('5.1')
+        navPre = pp.make_trapezoid(channel='x', area=-ro.area / 2, system=system)
 
         # ╔═══ TODO 5.2 ════════════════════════════════════════════════════════════════════════
         # ║  kx after the last navigator line (kx path above). Must work for odd AND even nNav!
         # ║  tip: nNav % 2 is 1 for odd, 0 for even nNav
         # ╚═════════════════════════════════════════════════════════════════════════════════════
-        kxNavEnd = TODO('5.2')
+        kxNavEnd = -ro.area / 2 + (nNav % 2) * ro.area
 
         # ╔═══ TODO 5.3 ════════════════════════════════════════════════════════════════════════
         # ║  rewinder: from kxNavEnd back to kx = 0, shortest gradient
         # ╚═════════════════════════════════════════════════════════════════════════════════════
-        navRew = TODO('5.3')
+        navRew = pp.make_trapezoid(channel='x', area=-kxNavEnd, system=system)
 
         # ╔═══ TODO 5.4 ════════════════════════════════════════════════════════════════════════
         # ║  total navigator duration: navPre + nNav lines (dRO each) + navRew   (pp.calc_duration)
         # ╚═════════════════════════════════════════════════════════════════════════════════════
-        dNav = TODO('5.4')
+        dNav = pp.calc_duration(navPre) + nNav * dRO + pp.calc_duration(navRew)
 
 
     # ======================================================================================
@@ -823,8 +853,8 @@ def main(
     # ║  choose the crusher area [1/m] (think in cycles across the slice) and make the shortest
     # ║  crusher on channel 'z'
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    crArea = TODO('6.1 crArea')
-    cr = TODO('6.1 cr')
+    crArea = 0.5 * gz_ref.area            # ~1.5 phase cycles across the slice
+    cr = pp.make_trapezoid(channel='z', area=crArea, system=system)
     print(f'crusher: area {crArea:.0f} 1/m, {cr.amplitude / system.gamma * 1e3:.1f} mT/m, '
           f'rise {cr.rise_time * 1e6:.0f} us, flat {cr.flat_time * 1e6:.0f} us')
 
@@ -857,13 +887,13 @@ def main(
         # ║  slice positions in spatial order [m], slice iCenter at z = 0 (drawing above)
         # ║  np.arange(n_slices) gives the array 0, 1, 2, ...
         # ╚═════════════════════════════════════════════════════════════════════════════════════
-        slicePos = TODO('7.1')
+        slicePos = (np.arange(n_slices) - iCenter) * sliceDist
 
         # ╔═══ TODO 7.2 ════════════════════════════════════════════════════════════════════════
         # ║  acquisition order: all even spatial indices, then all odd ones -> [0, 2, 4, 1, 3]
         # ║  list(range(start, stop, step)) + list(range(...))
         # ╚═════════════════════════════════════════════════════════════════════════════════════
-        sliceOrder = TODO('7.2')
+        sliceOrder = list(range(0, n_slices, 2)) + list(range(1, n_slices, 2))
     print(f'slices: {n_slices}, positions {np.round(slicePos * 1e3, 2)} mm, acquisition order {sliceOrder}')
 
 
@@ -911,9 +941,9 @@ def main(
     # ╔═══ TODO 8.1 ════════════════════════════════════════════════════════════════════════
     # ║  the other block durations, same way (which events are in the block?)
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    dCr = TODO('8.1 dCr')
-    dRef = TODO('8.1 dRef')
-    dPre = TODO('8.1 dPre')          # tip: *prePhasers unpacks the list
+    dCr = pp.calc_duration(cr)
+    dRef = pp.calc_duration(rfref, gz_ref)
+    dPre = pp.calc_duration(*prePhasers)          # tip: *prePhasers unpacks the list
 
     # RF centers within their blocks: rf.delay (dead time / gradient ramp before the pulse)
     # + center of the pulse shape (pp.calc_rf_center, the peak of the pulse)
@@ -922,7 +952,7 @@ def main(
     # ╔═══ TODO 8.2 ════════════════════════════════════════════════════════════════════════
     # ║  the same for the refocusing pulse (Zoom 1)
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    tRef = TODO('8.2')
+    tRef = rfref.delay + pp.calc_rf_center(rfref)[0]
 
     # ╔═══ TODO 8.3 ════════════════════════════════════════════════════════════════════════
     # ║  the two minimal times: walk along the block diagram above and add up what lies between
@@ -930,8 +960,8 @@ def main(
     # ║  Available: dExc dGzr dNav dCr dRef dPre dRO   tExc tRef   nYpre
     # ║  check: TE min = 31.96 ms with the default parameters
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    tExcRefMin = TODO('8.3 tExcRefMin')
-    tRefEchoMin = TODO('8.3 tRefEchoMin')
+    tExcRefMin = (dExc - tExc) + dGzr + dNav + dCr + tRef
+    tRefEchoMin = (dRef - tRef) + dCr + dPre + (nYpre + 0.5) * dRO
     teMin = 2 * max(tExcRefMin, tRefEchoMin)
     print(f'TE min (without diffusion): {teMin * 1e3:.2f} ms')
     if te < teMin:
@@ -1004,7 +1034,7 @@ def main(
         # ╔═══ TODO 9.1 ════════════════════════════════════════════════════════════════════════
         # ║  Delta = onset of diffusion 1 -> onset of diffusion 2 (drawing above)
         # ╚═════════════════════════════════════════════════════════════════════════════════════
-        bigDelta = TODO('9.1')
+        bigDelta = gap1 + 2 * dCr + dRef
         return dDiff, flatDiff, bigDelta
 
     def bValue(g, rise, flat, bigDelta):
@@ -1015,7 +1045,7 @@ def main(
         # ║  Stejskal-Tanner formula from the drawing (e = rise, delta = smallDelta, Delta = bigDelta)
         # ║  powers in Python: x**2
         # ╚═════════════════════════════════════════════════════════════════════════════════════
-        b = TODO('9.2')
+        b = (2 * np.pi * g) ** 2 * (smallDelta**2 * (bigDelta - smallDelta / 3) + rise**3 / 30 - smallDelta * rise**2 / 6)
         return b * 1e-6
 
     # Approach: use the longest possible gradients at full amplitude -> bMax. If bMax >= b_value, keep
@@ -1041,7 +1071,7 @@ def main(
         # ╔═══ TODO 9.3 ════════════════════════════════════════════════════════════════════════
         # ║  amplitude that gives exactly b_value (bMax is the b-value at amplitude gDiffMax, b ~ G^2)
         # ╚═════════════════════════════════════════════════════════════════════════════════════
-        gDiff = TODO('9.3')
+        gDiff = gDiffMax * np.sqrt(b_value / bMax)
         # one trapezoid per axis (component of diffDir), all with the same timing -> one block
         for ch, n in zip('xyz', diffDir):
             if abs(n) > 1e-6:
@@ -1050,7 +1080,7 @@ def main(
                 # ║  trapezoid on channel ch: amplitude = gDiff x component n, ramps riseDiff,
                 # ║  flat top flatDiff
                 # ╚═════════════════════════════════════════════════════════════════════════════════════
-                diffGrads.append(TODO('9.4'))
+                diffGrads.append(pp.make_trapezoid(channel=ch, amplitude=gDiff * n, rise_time=riseDiff, flat_time=flatDiff, system=system))
         print(f'diffusion: b = {b_value} s/mm^2, dir = {np.round(diffDir, 3)}, '
               f'G = {gDiff / system.gamma * 1e3:.1f} mT/m, delta = {(riseDiff + flatDiff) * 1e3:.2f} ms, '
               f'Delta = {bigDelta * 1e3:.2f} ms')
@@ -1070,8 +1100,8 @@ def main(
     # ║  delays that fill up each TE/2 half (dDiff = 0 without diffusion),
     # ║  rounded to the gradient raster:  np.round(x / rast) * rast
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    delayTE1 = TODO('10.1 delayTE1')      # before the 180° (after the 1st diffusion gradient)
-    delayTE2 = TODO('10.1 delayTE2')      # after the 180° (after the 2nd diffusion gradient)
+    delayTE1 = np.round((te / 2 - tExcRefMin - dDiff) / rast) * rast      # before the 180° (after the 1st diffusion gradient)
+    delayTE2 = np.round((te / 2 - tRefEchoMin - dDiff) / rast) * rast      # after the 180° (after the 2nd diffusion gradient)
 
     # TR is shared by all slices: every slice gets TR / n_slices, the rest after its echo train is a delay.
     #
@@ -1088,7 +1118,7 @@ def main(
     # ╔═══ TODO 10.2 ═══════════════════════════════════════════════════════════════════════
     # ║  delay after each slice (drawing above), on the gradient raster
     # ╚═════════════════════════════════════════════════════════════════════════════════════
-    delayTR = TODO('10.2')
+    delayTR = np.round((tr / n_slices - dSlice) / rast) * rast
     print(f'per slice: {dSlice * 1e3:.2f} ms (+ {delayTR * 1e3:.2f} ms delay), TR {tr * 1e3:.0f} ms')
 
 
@@ -1145,17 +1175,18 @@ def main(
                 # ║  frequency offset f = G_slice * z  (G_slice = amplitude of THE pulse's own slice
                 # ║  gradient, z = slicePos[iSlice]) and the phase correction from the drawing above
                 # ╚═════════════════════════════════════════════════════════════════════════════════════
-                rfexc.freq_offset = TODO('11.1 exc freq')
-                rfexc.phase_offset = TODO('11.1 exc phase')     # phaseExc0, tCenterExc
-                rfref.freq_offset = TODO('11.1 ref freq')
-                rfref.phase_offset = TODO('11.1 ref phase')     # phaseRef0, tCenterRef
+                rfexc.freq_offset = gz_ex.amplitude * slicePos[iSlice]
+                rfexc.phase_offset = phaseExc0 - 2 * np.pi * rfexc.freq_offset * tCenterExc     # phaseExc0, tCenterExc
+                rfref.freq_offset = gz_ref.amplitude * slicePos[iSlice]
+                rfref.phase_offset = phaseRef0 - 2 * np.pi * rfref.freq_offset * tCenterRef     # phaseRef0, tCenterRef
 
             # --- excitation + slice rephaser ---
 
             # ╔═══ TODO 11.2 ═══════════════════════════════════════════════════════════════════════
             # ║  two blocks: pulse + its slice gradient, then the rephaser     (seq.add_block)
             # ╚═════════════════════════════════════════════════════════════════════════════════════
-            TODO('11.2')
+            seq.add_block(rfexc, gz_ex)
+            seq.add_block(gzr_ex)
 
             # Labels are stored with a block and tell the recon what an ADC is:
             #   SLC = spatial slice index, REP = repetition, NAV = navigator line (True) or image line (False).
@@ -1173,7 +1204,7 @@ def main(
                     # ║  ro for iNav = 0, 2, 4, ...  and roNeg for 1, 3, ...
                     # ║  Python:  a if condition else b,   iNav % 2 == 0 for even iNav
                     # ╚═════════════════════════════════════════════════════════════════════════════════════
-                    roNav = TODO('11.3')
+                    roNav = ro if iNav % 2 == 0 else roNeg
                     if iNav == 0:
                         seq.add_block(roNav, adc, *sliceLabels, pp.make_label(label='NAV', type='SET', value=True))
                         sliceLabels = []          # already set
@@ -1192,7 +1223,9 @@ def main(
             # ╔═══ TODO 11.4 ═══════════════════════════════════════════════════════════════════════
             # ║  three blocks: crusher | 180° pulse + its slice gradient | crusher
             # ╚═════════════════════════════════════════════════════════════════════════════════════
-            TODO('11.4')
+            seq.add_block(cr)
+            seq.add_block(rfref, gz_ref)
+            seq.add_block(cr)
 
             # --- 2nd diffusion gradient (same sign: the 180° inverts the phase) ---
             if diffGrads:
@@ -1213,13 +1246,13 @@ def main(
                 # ╔═══ TODO 11.5 ═══════════════════════════════════════════════════════════════════════
                 # ║  readout polarity of line iLine (like 11.3)
                 # ╚═════════════════════════════════════════════════════════════════════════════════════
-                roLine = TODO('11.5')
+                roLine = ro if iLine % 2 == 0 else roNeg
 
                 # ╔═══ TODO 11.6 ═══════════════════════════════════════════════════════════════════════
                 # ║  blip part of line iLine: byUp, byDownUp or byDown (table above)
                 # ║  first line iLine == 0, last line iLine == nYmeas - 1
                 # ╚═════════════════════════════════════════════════════════════════════════════════════
-                blip = TODO('11.6')
+                blip = byUp if iLine == 0 else (byDown if iLine == nYmeas - 1 else byDownUp)
                 if iLine == 0:
                     # first line: labels of the slice (if not set by a navigator), navigator flag off
                     seq.add_block(roLine, blip, adc, *sliceLabels, pp.make_label(label='NAV', type='SET', value=False))
@@ -1313,7 +1346,7 @@ MILESTONES = {
     3: dict(b_value=500, n_nav=3, n_slices=1),     # + navigator echoes
     4: dict(b_value=500, n_nav=3, n_slices=5),     # + multi-slice
 }
-MILESTONE = 1
+MILESTONE = 4
 
 # ==========================================================================================
 # BONUS tasks (milestone 4 passes? then try these, check_seq.py must still pass)

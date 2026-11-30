@@ -1,0 +1,145 @@
+"""Day 1 deliverable: build the multi-volume DW-SE-EPI and write sequence.seq, bvals, bvecs.
+
+Team A owns the sequence (pulseq/level1_beginner.py); Team B owns the protocol (protocol.txt).
+This script joins them: one volume per row of the protocol, acquired one after the other,
+all with the same TE (the shortest TE that reaches the largest b-value in the protocol).
+
+usage (in the environment, e.g. a JupyterLab terminal):
+    cd ~/team/day1/sequence && python make_sequence.py                  # protocol.txt -> output/
+    python make_sequence.py --protocol other.txt --out some/folder --tr 2.0
+
+protocol.txt: one volume per row,  b[s/mm^2]  x  y  z   (direction ignored for b = 0).
+Directions are in the sequence's own frame: x = readout, y = phase encoding, z = slice.
+"""
+
+import argparse
+import contextlib
+import io
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PULSEQ = HERE.parent / 'pulseq'
+sys.path.insert(0, str(PULSEQ))
+
+import numpy as np  # noqa: E402
+
+with contextlib.redirect_stdout(io.StringIO()):
+    import level1_beginner as level1  # noqa: E402  (sets up the workshop environment too)
+import pypulseq as pp  # noqa: E402
+from tools.check_seq import run_check  # noqa: E402
+
+from bmatrix import b_matrices  # noqa: E402
+
+# Geometry and timing of every volume. One slice: day 2 simulates a 2D placenta phantom.
+SEQ_KW = dict(
+    fov=240e-3, n_x=64, n_y=64, slice_thickness=3e-3, n_slices=1,
+    n_nav=3, part_fourier=0.75, ramp_sampling=30, n_reps=1,
+)
+MIN_TE = re.compile(r'minimum(?: TE)? is ([\d.]+) ms')
+
+
+def read_protocol(path):
+    rows = np.loadtxt(path, ndmin=2, comments='#')
+    if rows.shape[1] != 4 or not len(rows):
+        raise ValueError(f'{path}: expected rows of  b x y z')
+    b, dirs = rows[:, 0], rows[:, 1:].copy()
+    if (b < 0).any():
+        raise ValueError(f'{path}: negative b-value')
+    for i in np.flatnonzero(b > 0):
+        norm = np.linalg.norm(dirs[i])
+        if norm == 0:
+            raise ValueError(f'{path}: row {i + 1} has b > 0 and a zero direction')
+        dirs[i] /= norm
+    dirs[b == 0] = 0
+    return b, dirs
+
+
+def build_volume(b, d, te, tr):
+    """One volume from the level-1 sequence (its output silenced)."""
+    axis = tuple(d) if b > 0 else 'x'
+    with contextlib.redirect_stdout(io.StringIO()):
+        return level1.main(plot=False, write_seq=False, te=te, tr=tr, b_value=float(b),
+                           diff_axis=axis, **SEQ_KW)
+
+
+def matched_volume(b, d, te, tr, tol=0.002):
+    """Volume whose b along d, measured from ALL its gradients, equals b.
+
+    On the slice axis the crushers add to the diffusion gradient (cross-terms, up to ~4 % here), so
+    the requested b is corrected until the measured one matches: then bvals is exactly true."""
+    req = b
+    for _ in range(6):
+        part = build_volume(req, d, te, tr)
+        if b == 0:
+            return part
+        meas = float(d @ b_matrices(part, te)[0] @ d)
+        if abs(meas - b) <= tol * b + 0.05:
+            return part
+        req *= b / meas
+    raise RuntimeError(f'b = {b} along {d}: measured {meas:.1f} after correction')
+
+
+def shortest_te(b, dirs, tr, te=40e-3):
+    """Smallest TE (0.1 ms steps, from the level-1 error messages) that every volume reaches."""
+    for _ in range(20):
+        try:
+            for bi, di in {(float(x), tuple(y)) for x, y in zip(b, dirs)}:
+                build_volume(bi, np.array(di), te, tr)
+            return te
+        except ValueError as err:
+            m = MIN_TE.search(str(err))
+            if not m:
+                raise
+            te = np.ceil(float(m.group(1)) * 10) / 1e4      # ms -> s, up to the next 0.1 ms
+    raise RuntimeError('no TE found')
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--protocol', default=HERE / 'protocol.txt', type=Path)
+    ap.add_argument('--out', default=HERE / 'output', type=Path)
+    ap.add_argument('--tr', default=1.5, type=float, help='TR per volume [s] (default 1.5)')
+    ap.add_argument('--te', default=None, type=float, help='TE [s] (default: shortest for the largest b)')
+    args = ap.parse_args()
+
+    b, dirs = read_protocol(args.protocol)
+    te = args.te or shortest_te(b, dirs, args.tr)
+    print(f'{len(b)} volumes, b = {sorted(set(b.tolist()))} s/mm^2, TE = {te * 1e3:.1f} ms, TR = {args.tr} s')
+
+    seq = None
+    for vol, (bi, di) in enumerate(zip(b, dirs)):
+        part = matched_volume(bi, di, te, args.tr)
+        if seq is None:
+            seq = pp.Sequence(part.system)
+            seq.definitions = dict(part.definitions)
+        for i in range(1, len(part.block_events) + 1):
+            blk = part.get_block(i)
+            for lab in (getattr(blk, 'label', None) or {}).values():
+                if lab.label == 'REP':
+                    lab.value = vol                     # REP = volume index (day 2: idx.repetition)
+            seq.add_block(blk)
+
+    seq.set_definition(key='Name', value='dw_se_epi_multivolume')
+    seq.set_definition(key='TE', value=te)
+    seq.set_definition(key='NVolumes', value=len(b))
+    seq.set_definition(key='BValue', value=0 if b[0] == 0 else float(b[0]))   # 1st volume; all in bvals
+    ok, report = seq.check_timing()
+    if not ok:
+        print(*report, sep='\n')
+        sys.exit('timing check failed')
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    seq.write(str(args.out / 'sequence.seq'))
+    np.savetxt(args.out / 'bvals', b[None, :], fmt='%g')
+    np.savetxt(args.out / 'bvecs', dirs.T, fmt='%.6f')
+    print(f'written: {args.out}/sequence.seq, bvals, bvecs  ({seq.duration()[0]:.1f} s scan)')
+
+    print()
+    fails = run_check(args.out / 'sequence.seq')
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == '__main__':
+    main()
