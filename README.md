@@ -1,81 +1,87 @@
-# MRI TogetherThon 2026: the pipeline
+# Team 05: placenta diffusion MRI pipeline
 
-The open-source, end-to-end pipeline for placenta diffusion MRI that the
-[MRI TogetherThon](https://mritogether.esmrmb.org/26m/) builds, from the
-sequence to the analysis. This repository holds the contract of each stage
-and every team's pipeline, in the team's pull request. The hands-on
-notebooks and data are in the
-[environment's repository](https://github.com/mcencini/mritogetherthon).
+MRI TogetherThon 2026 (30 November – 4 December), Team 05: Sabian, Benedictus, Argya, Jordan, Kazuki.
 
-Everything runs in the TogetherThon's environment: set it up first, as that
-repository explains.
+An end-to-end pipeline for placental diffusion (IVIM) MRI, built one stage a day: a diffusion-weighted EPI sequence, its simulation on a digital placenta, image reconstruction, motion correction, and IVIM maps (f, D, D\*). The stage contracts are in [`stages/`](stages) and in the [organisers' pipeline repository](https://github.com/mcencini/mritogetherthon-pipeline).
 
-## Stages
-
-Every team builds the same five stages, one a day on days 1 to 4, and joins
-them end to end on day 5. Each stage reads files by name from the stages before
-it and writes files by name for the stages after it: its contract, in its
-folder's README.
-
-| Stage | Day | Reads | Writes |
+| Stage | Day | Folder | Status |
 |---|---|---|---|
-| [`sequence`](stages/sequence) | 1 | | `sequence.seq`, `bvals`, `bvecs` |
-| [`simulation`](stages/simulation) | 2 | `sequence.seq`, `bvals`, `bvecs`, a phantom | `raw.mrd` |
-| [`reconstruction`](stages/reconstruction) | 2 | `raw.mrd`, `sequence.seq`, `bvals`, `bvecs` | `dwi.nii.gz` |
-| [`postprocessing`](stages/postprocessing) | 3 | `dwi.nii.gz`, `bvals`, `bvecs` | `dwi.nii.gz` |
-| [`analysis`](stages/analysis) | 4 | `dwi.nii.gz`, `bvals`, `bvecs` | `adc.nii.gz`, `metrics.json` |
+| Sequence | 1 | [`day1/`](day1) | ✅ done |
+| Simulation + reconstruction | 2 | [`day2/`](day2) | to do |
+| Post-processing (motion correction) | 3 | `day3/` | to do |
+| Analysis (IVIM maps, metrics) | 4 | `day4/` | to do |
+| Full pipeline (`run_pipeline.sh`) | 5 | root | to do |
 
-The contracts are a draft until the speakers confirm them.
+---
 
-## Teams
+## Day 1 · Sequence
 
-Each team works in its own fork of this repository, in a folder for each day,
-`day1` to `day4`, at its root, and sends its work as a pull request from the
-fork's `main` to its own branch here, `team-NN`. The teams' pull requests never
-meet. [Working as a team](https://github.com/mcencini/mritogetherthon/blob/main/docs/teams.md)
-explains how a team sets it up.
+**Output:** [`day1/sequence/output/`](day1/sequence/output): `sequence.seq`, `bvals`, `bvecs`, as the [sequence contract](stages/sequence) asks.
 
-Every team's work is public, in its pull request: a team that did not build a
-stage takes another team's. In the environment, `team use 12 day2/simulation`
-copies that folder of team 12's pull request to `~/team`, with a `SOURCE.md`
-naming its authors.
+### The b-values: what we measure
 
-## Final submission
+We chose 16 b-values from our literature review of placental IVIM: dense below 50 s/mm² for the fast blood signal (f, D\*), b = 0 as the reference, and a few up to 1000 s/mm² for tissue diffusion (D). Each b-value is applied along x, y and z (averaged later, in the analysis), giving **46 volumes** (one b = 0, then 15 b-values × 3 directions).
 
-By the end of day 5, each team's pull request to its branch, `team-NN`, is its
-final pipeline. At its root:
+`0, 3, 5, 10, 20, 35, 50, 75, 100, 150, 200, 250, 350, 500, 750, 1000` s/mm²
 
-- **`run_pipeline.sh`** runs the whole pipeline, from the sequence to the
-  analysis, in the environment, without anyone stepping in. It may read the
-  organisers' material from `~/material`, and downloads anything else from a
-  public, permanent address.
-- **`README.md`** shows a screenshot of the result of each step, for the
-  organisers and the tutors to assess.
+![Our 16 b-values, bunched at the low end](docs/figures/day1_bvalues.png)
 
-The pull request's description has a checklist: tick each stage your team
-developed itself. A stage not ticked comes from another team, or from the
-organisers' material; the README says which.
+### The sequence: how the scanner measures it
 
-## Evaluation
+A diffusion-weighted spin-echo EPI written in PyPulseq ([`day1/pulseq/level1_beginner.py`](day1/pulseq/level1_beginner.py), milestones 1–4), assembled into one multi-volume file by [`day1/sequence/make_sequence.py`](day1/sequence/make_sequence.py).
 
-The organisers and the tutors assess each pipeline from its README and its
-code. Runtime and peak memory, measured by running `run_pipeline.sh`, break
-ties. Every team may submit; only teams that developed all five stages
-themselves qualify for the prizes.
+| | |
+|---|---|
+| Volumes | 46, one b-value and direction each |
+| Geometry | 1 slice, FOV 240 × 240 mm, 64 × 64, 3 mm |
+| Timing | TE 46.5 ms (shortest that reaches b = 1000), TR 1.5 s, 69 s in total |
+| Readout | EPI, 30 % ramp sampling, partial Fourier 0.75, 3 navigators |
+| Checks | organisers' `check_seq.py`: 24 passed, 0 failed · our `verify_volumes.py`: 46/46 volumes match `bvals`/`bvecs` from the waveforms |
 
-## For organisers
+![One volume of the sequence: RF, readout, phase and slice gradients](docs/figures/day1_sequence_diagram.png)
 
-Create the teams' branches once the teams are numbered, from the state of
-`main` the TogetherThon starts from:
+*One volume (b = 1000 s/mm² along x): the 90° pulse, three navigator echoes, the two diffusion gradients around the 180° pulse, then the EPI readout.*
+
+### Can we scan fewer b-values? (TADRED)
+
+In [`day1/placenta_b_optimisation.ipynb`](day1/placenta_b_optimisation.ipynb) we simulated 5,000 voxels with known parameters and used TADRED to pick a shorter protocol.
+
+- **ADC (D only), 4 b-values:** TADRED picked 350, 500, 750, 1000 and beat random and evenly spaced subsets (RMSE 9.1–9.5 vs 11.1 and 15.8 × 10⁻⁵ mm²/s; all 16: 7.3 × 10⁻⁵).
+- **IVIM (f, D, D\*), 8 b-values:** TADRED picked 0, 10, 20, 200, 250, 350, 500, 750. With fair fitting limits, all 16 b-values remain best for f; TADRED's network gives the lowest D error.
+- **Noise matters:** a network trained at SNR 30 holds up at SNR 15 but falls behind standard fits at SNR 50, so it should be trained at the SNR measured on the phantom.
+
+![IVIM error for f, D and D* across protocols](docs/figures/day1_ivim_fair_comparison.png)
+
+![Error at SNR 15, 30 and 50](docs/figures/day1_snr_stress_test.png)
+
+The full protocol (46 volumes, 69 s) is our default. The 8-value TADRED design (22 volumes, 33 s) can be built by editing [`day1/sequence/protocol.txt`](day1/sequence/protocol.txt) and rerunning `make_sequence.py`.
+
+### Run it
 
 ```bash
-for n in $(seq -w 1 50); do git push origin main:refs/heads/team-$n; done
+cd ~/team/day1/sequence
+python make_sequence.py      # protocol.txt -> output/ (about 2 min)
+python verify_volumes.py     # checks every volume's b-value and direction
 ```
 
-Teams are not given write access to this repository: they send pull requests
-from their forks.
+---
 
-To measure a team's pipeline: *Actions → Profile → Run workflow*, with the
-number of its pull request. It runs `run_pipeline.sh` in the environment, on the
-same kind of GitHub runner for every team, and reports its exit status, wall
-time and peak memory in the run's summary.
+## Day 2 · Simulation and reconstruction
+
+*To do.*
+
+## Day 3 · Post-processing
+
+*To do.*
+
+## Day 4 · Analysis
+
+*To do.*
+
+## Day 5 · Full pipeline
+
+*To do: `run_pipeline.sh` at the root runs every stage end to end.*
+
+---
+
+*AI tools were used for the literature review and to help write the code. All cells were run and all results were checked by the team.*
