@@ -1278,11 +1278,16 @@ def main(
                 # ║  first line iLine == 0, last line iLine == nYmeas - 1
                 # ╚═════════════════════════════════════════════════════════════════════════════════════
                 blip = byUp if iLine == 0 else (byDown if iLine == nYmeas - 1 else byDownUp)
+                # k-space line index (0 = ky_min): the prephaser starts at ky = +nYpre, each blip steps down one line,
+                # so line iLine sits at grid index n_y/2 + nYpre - iLine (47 ... 0 for 64 lines, partial Fourier 0.75).
+                # Day 2 reads it as idx.kspace_encode_step_1.
+                linLabel = pp.make_label(label='LIN', type='SET', value=n_y // 2 + nYpre - iLine)
                 if iLine == 0:
                     # first line: labels of the slice (if not set by a navigator), navigator flag off
-                    seq.add_block(roLine, blip, adc, *sliceLabels, pp.make_label(label='NAV', type='SET', value=False))
+                    seq.add_block(roLine, blip, adc, *sliceLabels, linLabel,
+                                  pp.make_label(label='NAV', type='SET', value=False))
                 else:
-                    seq.add_block(roLine, blip, adc)
+                    seq.add_block(roLine, blip, adc, linLabel)
 
             # --- fill up to TR / n_slices ---
             if delayTR > 0:
