@@ -107,6 +107,7 @@ def main(
     ramp_sampling: float = 30,                           # [%] of the ADC window on the RO ramps, 0 = flat top only
     part_fourier: float = 0.75,                          # fraction of PE lines measured, e.g. 0.75 = 6/8
     n_nav: int = 3,                                      # navigator echoes after the excitation, 0 = none
+    fat_sat: bool = False,                               # spectrally selective fat saturation + spoiler before each 90°
 ):
     # ======================================================================================
     # STEP 1: system limits
@@ -323,6 +324,25 @@ def main(
     # ║  the winner is used in the sequence:   rfref, gz_ref = ...
     # ╚═════════════════════════════════════════════════════════════════════════════════════
     rfref, gz_ref = rfref_slr, gz_ref_slr
+
+    # 2g) Optional spectrally selective fat saturation (-3.4 ppm * gamma * B0) + spoiler before each excitation
+    if fat_sat:
+        fatOffsetHz = -3.4e-6 * system.gamma * system.B0
+        rfFatSat = pp.make_gauss_pulse(
+            flip_angle=np.pi / 2,
+            duration=15e-3,
+            bandwidth=200.0,
+            delay=system.rf_dead_time,
+            freq_offset=fatOffsetHz,
+            use='saturation',
+            system=system,
+        )
+        gzFatSpoil = pp.make_trapezoid(channel='z', area=4 / slice_thickness, system=system)
+        dFatSat = pp.calc_duration(rfFatSat) + pp.calc_duration(gzFatSpoil)
+        print(f'fat-sat: Gauss 90°, B0 = {system.B0:g} T, offset {fatOffsetHz:.1f} Hz, BW 200 Hz, '
+              f'duration {dFatSat * 1e3:.2f} ms')
+    else:
+        dFatSat = 0.0
 
 
     # 2f) Peak B1 check
@@ -1110,7 +1130,7 @@ def main(
     #       |<---- TR / n_slices --->|
     #
     # The same slice is excited again after exactly TR.
-    dSlice = dExc + dGzr + dNav + 2 * dDiff + delayTE1 + 2 * dCr + dRef + delayTE2 + dPre + nYmeas * dRO
+    dSlice = dFatSat + dExc + dGzr + dNav + 2 * dDiff + delayTE1 + 2 * dCr + dRef + delayTE2 + dPre + nYmeas * dRO
     if tr < n_slices * dSlice:
         raise ValueError(f'TR = {tr * 1e3:.1f} ms is too short for {n_slices} slices, '
                          f'minimum is {n_slices * dSlice * 1e3:.2f} ms')
@@ -1179,6 +1199,11 @@ def main(
                 rfexc.phase_offset = phaseExc0 - 2 * np.pi * rfexc.freq_offset * tCenterExc     # phaseExc0, tCenterExc
                 rfref.freq_offset = gz_ref.amplitude * slicePos[iSlice]
                 rfref.phase_offset = phaseRef0 - 2 * np.pi * rfref.freq_offset * tCenterRef     # phaseRef0, tCenterRef
+
+            # --- optional fat saturation + spoiler (before 90°, so water stays longitudinal) ---
+            if fat_sat:
+                seq.add_block(rfFatSat)
+                seq.add_block(gzFatSpoil)
 
             # --- excitation + slice rephaser ---
 

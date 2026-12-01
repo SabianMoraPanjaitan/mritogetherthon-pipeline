@@ -32,6 +32,9 @@ from tools.check_seq import run_check  # noqa: E402
 
 from bmatrix import b_matrices  # noqa: E402
 
+# Switch for spectrally selective fat saturation (-3.4 ppm * gamma * B0 Gaussian + z spoiler) before each 90°.
+FAT_SAT = True
+
 # Geometry and timing of every volume. One slice: day 2 simulates a 2D placenta phantom.
 SEQ_KW = dict(
     fov=240e-3, n_x=64, n_y=64, slice_thickness=3e-3, n_slices=1,
@@ -56,22 +59,22 @@ def read_protocol(path):
     return b, dirs
 
 
-def build_volume(b, d, te, tr):
+def build_volume(b, d, te, tr, fat_sat=FAT_SAT):
     """One volume from the level-1 sequence (its output silenced)."""
     axis = tuple(d) if b > 0 else 'x'
     with contextlib.redirect_stdout(io.StringIO()):
         return level1.main(plot=False, write_seq=False, te=te, tr=tr, b_value=float(b),
-                           diff_axis=axis, **SEQ_KW)
+                           diff_axis=axis, fat_sat=fat_sat, **SEQ_KW)
 
 
-def matched_volume(b, d, te, tr, tol=0.002):
+def matched_volume(b, d, te, tr, tol=0.002, fat_sat=FAT_SAT):
     """Volume whose b along d, measured from ALL its gradients, equals b.
 
     On the slice axis the crushers add to the diffusion gradient (cross-terms, up to ~4 % here), so
     the requested b is corrected until the measured one matches: then bvals is exactly true."""
     req = b
     for _ in range(6):
-        part = build_volume(req, d, te, tr)
+        part = build_volume(req, d, te, tr, fat_sat=fat_sat)
         if b == 0:
             return part
         meas = float(d @ b_matrices(part, te)[0] @ d)
@@ -81,12 +84,12 @@ def matched_volume(b, d, te, tr, tol=0.002):
     raise RuntimeError(f'b = {b} along {d}: measured {meas:.1f} after correction')
 
 
-def shortest_te(b, dirs, tr, te=40e-3):
+def shortest_te(b, dirs, tr, te=40e-3, fat_sat=FAT_SAT):
     """Smallest TE (0.1 ms steps, from the level-1 error messages) that every volume reaches."""
     for _ in range(20):
         try:
             for bi, di in {(float(x), tuple(y)) for x, y in zip(b, dirs)}:
-                build_volume(bi, np.array(di), te, tr)
+                build_volume(bi, np.array(di), te, tr, fat_sat=fat_sat)
             return te
         except ValueError as err:
             m = MIN_TE.search(str(err))
@@ -106,7 +109,8 @@ def main():
 
     b, dirs = read_protocol(args.protocol)
     te = args.te or shortest_te(b, dirs, args.tr)
-    print(f'{len(b)} volumes, b = {sorted(set(b.tolist()))} s/mm^2, TE = {te * 1e3:.1f} ms, TR = {args.tr} s')
+    print(f'{len(b)} volumes, b = {sorted(set(b.tolist()))} s/mm^2, TE = {te * 1e3:.1f} ms, '
+          f'TR = {args.tr} s, fat_sat = {"on" if FAT_SAT else "off"}')
 
     seq = None
     for vol, (bi, di) in enumerate(zip(b, dirs)):

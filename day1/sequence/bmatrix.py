@@ -10,7 +10,10 @@ def rf_centers(seq):
         blk = seq.get_block(i)
         if blk.rf is not None:
             t = t0 + blk.rf.delay + pp.calc_rf_center(blk.rf)[0]
-            (exc if blk.rf.use == 'excitation' else ref).append(t)
+            if blk.rf.use == 'excitation':
+                exc.append(t)
+            elif blk.rf.use == 'refocusing':
+                ref.append(t)
         t0 += seq.block_durations[i]
     return exc, ref
 

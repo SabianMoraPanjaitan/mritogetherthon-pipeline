@@ -20,7 +20,7 @@ An end-to-end pipeline for placental diffusion (IVIM) MRI, built one stage a day
 
 ### The b-values: what we measure
 
-We chose 16 b-values from our literature review of placental IVIM: dense below 50 s/mm² for the fast blood signal (f, D\*), b = 0 as the reference, and a few up to 1000 s/mm² for tissue diffusion (D). Each b-value is applied along x, y and z (averaged later, in the analysis), giving **46 volumes** (one b = 0, then 15 b-values × 3 directions).
+We chose 16 b-values from our literature review of placental IVIM: dense below 50 s/mm² for the fast blood signal (f, D\*), b = 0 as the reference, and a few up to 1000 s/mm² for tissue diffusion (D). Each b-value is applied along x, y and z (averaged later in the IVIM analysis), and at b = 750 s/mm² we add 6 non-collinear dual-gradient directions (`[1,±1,0]`, `[1,0,±1]`, `[0,1,±1]`, normalised) to form a 9-direction tensor shell, giving **52 volumes** in total. Why: every placental study in our review uses at least 3 orthogonal directions, and a diffusion tensor needs at least 6 non-collinear ones. FA inside the placenta is low (about 0.2–0.45; Javor et al., 2013; Hutter et al., 2021), while the uterine wall and the perfusion signal are more anisotropic (Slator et al., 2018, 2021). The extra shell lets us measure that instead of assuming it.
 
 `0, 3, 5, 10, 20, 35, 50, 75, 100, 150, 200, 250, 350, 500, 750, 1000` s/mm²
 
@@ -28,15 +28,16 @@ We chose 16 b-values from our literature review of placental IVIM: dense below 5
 
 ### The sequence: how the scanner measures it
 
-A diffusion-weighted spin-echo EPI written in PyPulseq ([`day1/pulseq/level1_beginner.py`](day1/pulseq/level1_beginner.py), milestones 1–4), assembled into one multi-volume file by [`day1/sequence/make_sequence.py`](day1/sequence/make_sequence.py).
+A diffusion-weighted spin-echo EPI written in PyPulseq ([`day1/pulseq/level1_beginner.py`](day1/pulseq/level1_beginner.py), milestones 1–4), assembled into one multi-volume file by [`day1/sequence/make_sequence.py`](day1/sequence/make_sequence.py). We added a fat-saturation pulse before each excitation. Fat suppression is standard in body DWI, because fat stays bright at high b (it barely diffuses) and its chemical shift causes ghosting in EPI (Palombo et al., 2026). It is also used in fetal MRI protocols (Akram et al., 2026). We found no placental study that tests it directly.
 
 | | |
 |---|---|
-| Volumes | 46, one b-value and direction each |
+| Volumes | 52: 1 × b = 0, 15 b-values × 3 orthogonal directions, + 6 non-collinear directions at b = 750 s/mm² (9-direction DTI shell) |
 | Geometry | 1 slice, FOV 240 × 240 mm, 64 × 64, 3 mm |
-| Timing | TE 46.5 ms (shortest that reaches b = 1000), TR 1.5 s, 69 s in total |
+| Fat sat | Gaussian 90° saturation pulse (`15 ms`, BW `200 Hz`, `−3.4 ppm` = `−217.1 Hz` at `B0 = 1.5 T`) + z spoiler (`+16.2 ms`/TR; `FAT_SAT = True`) |
+| Timing | TE 46.5 ms (shortest that reaches b = 1000), TR 1.5 s (`83.2 ms` active + `1416.9 ms` delay), 78.0 s in total |
 | Readout | EPI, 30 % ramp sampling, partial Fourier 0.75, 3 navigators |
-| Checks | organisers' `check_seq.py`: 24 passed, 0 failed · our `verify_volumes.py`: 46/46 volumes match `bvals`/`bvecs` from the waveforms |
+| Checks | organisers' `check_seq.py`: 24 passed, 0 failed · `verify_volumes.py`: 52/52 volumes match `bvals`/`bvecs` · `check_tensor_design.py`: MD = 0.002 mm²/s, FA = 0.0 |
 
 ![One volume of the sequence: RF, readout, phase and slice gradients](docs/figures/day1_sequence_diagram.png)
 
@@ -54,14 +55,15 @@ In [`day1/placenta_b_optimisation.ipynb`](day1/placenta_b_optimisation.ipynb) we
 
 ![Error at SNR 15, 30 and 50](docs/figures/day1_snr_stress_test.png)
 
-The full protocol (46 volumes, 69 s) is our default. The 8-value TADRED design (22 volumes, 33 s) can be built by editing [`day1/sequence/protocol.txt`](day1/sequence/protocol.txt) and rerunning `make_sequence.py`.
+The full protocol (52 volumes, 78 s) is our default. The 8-value TADRED design (22 volumes, 33 s) can be built by editing [`day1/sequence/protocol.txt`](day1/sequence/protocol.txt) and rerunning `make_sequence.py`.
 
 ### Run it
 
 ```bash
 cd ~/team/day1/sequence
-python make_sequence.py      # protocol.txt -> output/ (about 2 min)
-python verify_volumes.py     # checks every volume's b-value and direction
+python make_sequence.py          # protocol.txt -> output/ (about 2 min)
+python verify_volumes.py         # checks every volume's b-value and direction
+python check_tensor_design.py    # sanity-checks DTI fit (MD, FA) on b = 0 + 750 shell
 ```
 
 ---
