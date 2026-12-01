@@ -72,19 +72,40 @@ python check_tensor_design.py    # sanity-checks DTI fit (MD, FA) on b = 0 + 750
 
 ## Day 2 · Simulation and reconstruction
 
-**Output:** [`day2/simulation/output/`](day2/simulation/output) `raw.mrd` (with the `sequence.seq`, `bvals`, `bvecs` it was made from) and [`day2/reconstruction/output/`](day2/reconstruction/output) `dwi.nii.gz`, as the [simulation](stages/simulation) and [reconstruction](stages/reconstruction) contracts ask.
+**Output:** [`day2/simulation/output/raw.mrd`](day2/simulation/output) → [`day2/reconstruction/output/dwi.nii.gz`](day2/reconstruction/output), as the [simulation](stages/simulation) and [reconstruction](stages/reconstruction) contracts ask.
 
-### Simulation: [`make_raw.jl`](day2/simulation/make_raw.jl)
+![Day 2: from our Day 1 sequence to dwi.nii.gz](docs/figures/day2_overview.png)
 
-Our whole Day 1 sequence (52 volumes, 81 s) is simulated in KomaMRI as **one continuous scan** on the organisers' placenta phantom: the intervillous space (IVS, where the mother's blood flows; periodic flow, 1 s cycle) plus the static outer tissue, 65,295 spins. Running it as one scan keeps time and magnetisation going from volume to volume, as on a scanner. Each line is then labelled with its volume (`idx.repetition`, 0–51) and its k-space line (`idx.kspace_encode_step_1`, 0–47). About 9 min on one CPU thread. Breathing and fetal kicks are not included in this file (see Day 3).
+### What we simulated
 
-### Reconstruction: [`reconstruct_dwi.py`](day2/reconstruction/reconstruct_dwi.py)
+Our 52-volume Day 1 sequence on the placenta phantom in KomaMRI: blood flow in the intervillous space, breathing (5 mm, 12 breaths/min) and three fetal kicks, repeating every 5 s. The full 78 s scan takes about 15 minutes to simulate (about 12 s per volume).
 
-Per volume: skip the 3 navigator lines, regrid each ramp-sampled EPI line onto an even kx grid, place it at its ky row, leave the 16 unmeasured partial-Fourier rows at zero, 2D inverse FFT, magnitude. Output 64 × 64 × 1 × 52, in `bvals` order, all finite. It uses the trajectory stored in `raw.mrd`, or `--seq sequence.seq` plus the line labels if a file has none; several coils are combined by root-sum-of-squares. No ghost correction yet: our simulated scanner has no timing errors. It matches our notebook's Julia reconstruction to 1.7 × 10⁻⁷.
+| Check | Result |
+|---|---|
+| `raw.mrd` | 52 volumes (`idx.repetition` 0–51), each with k-space lines 0–47 once (`idx.kspace_encode_step_1`), plus 3 navigator echoes flagged as navigation data |
+| `dwi.nii.gz` | 64 × 64 × 1 × 52, 3.75 × 3.75 × 3 mm, volumes in `bvals` order, all values finite |
 
-### What the simulation showed
+### What we found
 
-In the IVS, signal as a percentage of b = 0 (final `dwi.nii.gz`):
+**Blood fades at b = 750 (Task 3).** Regions come from the phantom itself: the fastest and slowest quarter of the intervillous space by spin speed, and the static outer tissue.
+
+| Region | Pixels | Speed | S(750) / S(0) |
+|---|---|---|---|
+| Fast blood | 104 | 6.2 mm/s | 0.14 |
+| Slow blood | 104 | 0.2 mm/s | 0.60 |
+| Static tissue | 194 | 0 | 0.69 |
+
+Volume 1 starts only 1.5 s after volume 0, so it is T1-saturated: every region is dimmer before diffusion plays any part (slow blood 0.60 = 1 − e^(−1.5/1.65), its T1 alone). Fast ÷ slow blood shares one T1 and cancels this: **fast blood keeps about 23 % of its signal**, in line with Sabian's separately relaxed simulation (27–28 %).
+
+**N/2 ghosts from a 3 µs gradient delay (Task 4).** We simulated with every readout 3 µs early but gave the reconstruction the ideal trajectory, as a real scanner does. Our three navigator echoes measure the even–odd shift (0.42 samples) and remove it.
+
+| Reconstruction | Ghost / object |
+|---|---|
+| No delay | 2.2 % |
+| 3 µs delay, no correction | 45.1 % |
+| 3 µs delay, navigator correction | 1.4 % |
+
+**Only flowing blood fades, and only along x and y.** A second, flow-only run of all 52 volumes with the two dummy TRs (Sabian; `runs/flow_only_dummy_trs/`), signal in the intervillous space as a percentage of b = 0:
 
 | b (s/mm²) | x | y | z |
 |---|---|---|---|
@@ -92,26 +113,52 @@ In the IVS, signal as a percentage of b = 0 (final `dwi.nii.gz`):
 | 750 | 77.9 | 77.6 | 102.3 |
 | 1000 | 75.8 | 75.1 | 102.5 |
 
-- **Only flowing blood fades.** Static outer tissue stays at about 100 % at every b (slightly above, from partial-Fourier ringing next to the dimming IVS). The phantom has maternal flow but no ordinary tissue diffusion, so a fitted D will come out near 0.
-- **Direction matters only in-plane vs through-plane.** The phantom is 2D: its flow moves at most 0.25 mm in z, so z gradients see no flow, while x and y agree. Averaging x, y and z (our Q2 plan) would dilute the blood fraction; for this phantom, average x and y only.
-- **No rebound.** Hutchinson et al. (2025) predict that maternal flow makes the signal rise again near b ≈ 200 s/mm², and our 16 b-values bracket it (Q1). In the notebook we picked the fastest and slowest quarter of pixels from the phantom's own spin speeds and simulated all 16 b-values along x and y: the fast region fell steadily to about 27 % at b = 1000 and never rose again.
-- **The first volume needs dummy scans** (see Day 1): before the fix, b = 3 already read 61 % of b = 0 in every direction; after it, z stays at about 102 %.
+- The phantom is 2D: its flow moves at most 0.25 mm in z, so z gradients see no flow while x and y agree. Averaging x, y and z (our Q2 plan) would dilute the blood fraction; for this phantom, average x and y only.
+- Static outer tissue stays at about 100 % at every b: the phantom has flow but no ordinary tissue diffusion, so a fitted D will come out near 0.
+- **No rebound.** Hutchinson et al. (2025) predict that maternal flow makes the signal rise again near b ≈ 200 s/mm², and our 16 b-values bracket it (Q1). Simulating all 16 along x and y, the fastest quarter of the IVS fell steadily to about 27 % at b = 1000 and never rose again.
+- With the dummy TRs, b = 0 is at the same T1 steady state as the rest: b = 3 reads about 100 % (61 % without them).
 - Flow repeats every 1 s and TR is 1.5 s, so consecutive volumes catch two flow phases (about 3 % difference in mean IVS speed).
 
-**Timing-error ghosts (Task 4; Josh, Kazuki).** A 3 µs gradient delay simulated with the ideal trajectory gave N/2 ghosts of 21–25 % of the signal, about 16.5 % after navigator correction.
+**A fetal kick wipes out two volumes.** Volumes 38 (b = 500) and 48 (b = 750) start during kick 2. Volumes 8, 18 and 28 hit the same kick at low b and look normal: strong diffusion gradients turn tissue motion into signal loss. Day 3 (motion correction) and Day 4 (outlier rejection) need to handle this.
 
-**Region masks for comparisons (Josh).** IVS pixels (over 90 % IVS spins; high- and low-flow quartiles of the median spin speed over the 1 s cycle) and static pixels (over 90 % outer tissue), all taken from the phantom files, not from the images.
+### Fixes along the way
 
-The working notebook is [`day2/simulation/day2_dwi_epi_simulation.ipynb`](day2/simulation/day2_dwi_epi_simulation.ipynb) (sections 1.6 and 2).
+| Problem | Effect | Fix |
+|---|---|---|
+| No `LIN` label in the Day 1 sequence | Every line in `raw.mrd` had `kspace_encode_step_1 = 0` | Label each EPI line with its k-space index (47 … 0) in `level1_beginner.py` |
+| Compiled motion covers 0–5 s, not periodic | Blood flow and breathing stop after 5 s of a 78 s scan | Make the compiled motion periodic (5 s) |
+| Volume 0 starts fully relaxed | b = 0 is about 1.6× brighter than every other volume, biasing the IVIM S0 | Two dummy TRs (no readout) before volume 0, in the Day 1 sequence (Sabian). Verified on the flow-only run; **the full-motion `raw.mrd` above is still the pre-dummy run** and is re-simulated next |
+| `KomaMRIBase` not importable in the Docker image | `setup.jl` fails | Add it to `~/.julia/environments/v1.12/Project.toml` (one line, see below) |
+
+### Files
+
+| File | What it contains |
+|---|---|
+| `day2/simulation/sequences/test_b0_b750/` | 2-volume cut of the protocol (b = 0; b = 750 along x), same TE, plus `sequence_hwdelay3us.seq` |
+| `day2/simulation/raw_exports/flow_b0_b750.mrd` | Flow-only phantom, test sequence |
+| `day2/simulation/raw_exports/motion_b0_b750.mrd` | Full-motion phantom, test sequence |
+| `day2/simulation/raw_exports/flow_hwdelay3us_b0_b750.mrd` | Flow-only, 3 µs delay, ideal trajectory attached |
+| `day2/simulation/output/raw.mrd` | Full motion, all 52 volumes: the pipeline file (the current run, before the dummy TRs; `sequence.seq` next to it is the sequence it was simulated from) |
+| `day2/reconstruction/output/dwi.nii.gz` | Its reconstruction, with `bvals` and `bvecs` |
+| `day2/simulation/runs/no_dummy_trs/`, `day2/reconstruction/runs/no_dummy_trs/` | The first full run, before the dummy TRs, kept for comparison (`raw.mrd`, `dwi.nii.gz`, `all_volumes.png`) |
+| `day2/reconstruction/mrd_recon.py`, `reconstruct.py` | Reconstruction: navigator ghost correction, ramp-sample regridding, partial Fourier by zero filling |
+| `day2/simulation/flow_attenuation.py`, `day2/reconstruction/ghost_demo.py` | Task 3 and Task 4 analyses |
+| `day2/simulation/runs/flow_only_dummy_trs/`, `day2/reconstruction/runs/flow_only_dummy_trs/` | Flow-only phantom, all 52 volumes, with the two dummy TRs: `sequence.seq`, `bvals`, `bvecs`, `raw.mrd`, `dwi.nii.gz` |
+| `day2/simulation/make_raw.jl`, `day2/reconstruction/reconstruct_dwi.py` | Command-line versions of the two stages (flow-only phantom; reconstruction without ghost correction, falls back to `--seq` if a file has no stored trajectory) |
+| `day2/simulation/day2_simulation_sabian.ipynb` | Sabian's notebook: speed-based regions, the 16-b x/y rebound test, the first per-volume tests |
 
 ### Run it
 
 ```bash
-cd ~/team/day2/simulation
-cp ~/team/day1/sequence/output/{sequence.seq,bvals,bvecs} output/
-julia --project=/opt/julia/env make_raw.jl output/sequence.seq output/bvals output/raw.mrd     # about 9 min
-cd ../reconstruction
-python reconstruct_dwi.py ../simulation/output/raw.mrd output/dwi.nii.gz --bvals ../simulation/output/bvals
+# once per container: let the phantom helpers import KomaMRIBase
+E=~/.julia/environments/v1.12; mkdir -p $E && cp /opt/julia/env/Project.toml /opt/julia/env/Manifest.toml $E/ && sed -i '/^\[deps\]/a KomaMRIBase = "d0bc0b20-b151-4d03-b2a4-6ca51751cb9c"' $E/Project.toml
+```
+
+Then open `day2/simulation/day2_dwi_epi_simulation.ipynb` (Julia 1.12), run Sections 0–1, and the Team 05 phases (2b–8) below them. Phase 8 writes `raw.mrd` and calls the reconstruction:
+
+```bash
+cd ~/team/day2/reconstruction
+python reconstruct.py            # ../simulation/output/raw.mrd -> output/dwi.nii.gz
 ```
 
 ## Day 3 · Post-processing
