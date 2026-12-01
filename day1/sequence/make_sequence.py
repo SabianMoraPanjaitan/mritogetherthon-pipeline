@@ -4,6 +4,11 @@ Team A owns the sequence (pulseq/level1_beginner.py); Team B owns the protocol (
 This script joins them: one volume per row of the protocol, acquired one after the other,
 all with the same TE (the shortest TE that reaches the largest b-value in the protocol).
 
+Before the first volume it plays N_DUMMY dummy TRs: a full b = 0 volume (fat sat, RF, gradients)
+with no ADC. Without them the first volume (our only b = 0) starts from full magnetisation while every
+later one sits at the T1 steady state (TR 1.5 s vs placental T1 ~1.65 s: ~61 %), which the Day 2
+continuous simulation showed makes b = 0 ~1.6x too bright and fakes a large IVIM f.
+
 usage (in the environment, e.g. a JupyterLab terminal):
     cd ~/team/day1/sequence && python make_sequence.py                  # protocol.txt -> output/
     python make_sequence.py --protocol other.txt --out some/folder --tr 2.0
@@ -14,6 +19,7 @@ Directions are in the sequence's own frame: x = readout, y = phase encoding, z =
 
 import argparse
 import contextlib
+import copy
 import io
 import re
 import sys
@@ -34,6 +40,9 @@ from bmatrix import b_matrices  # noqa: E402
 
 # Switch for spectrally selective fat saturation (-3.4 ppm * gamma * B0 Gaussian + z spoiler) before each 90°.
 FAT_SAT = True
+
+# Dummy TRs (no ADC) before the first volume, so b = 0 is measured at the same T1 steady state as the rest.
+N_DUMMY = 2
 
 # Geometry and timing of every volume. One slice: day 2 simulates a 2D placenta phantom.
 SEQ_KW = dict(
@@ -105,14 +114,34 @@ def main():
     ap.add_argument('--out', default=HERE / 'output', type=Path)
     ap.add_argument('--tr', default=1.5, type=float, help='TR per volume [s] (default 1.5)')
     ap.add_argument('--te', default=None, type=float, help='TE [s] (default: shortest for the largest b)')
+    ap.add_argument('--dummy', default=N_DUMMY, type=int, help=f'dummy TRs without ADC first (default {N_DUMMY})')
     args = ap.parse_args()
 
     b, dirs = read_protocol(args.protocol)
     te = args.te or shortest_te(b, dirs, args.tr)
     print(f'{len(b)} volumes, b = {sorted(set(b.tolist()))} s/mm^2, TE = {te * 1e3:.1f} ms, '
-          f'TR = {args.tr} s, fat_sat = {"on" if FAT_SAT else "off"}')
+          f'TR = {args.tr} s, fat_sat = {"on" if FAT_SAT else "off"}, dummy TRs = {args.dummy}')
 
     seq = None
+    if args.dummy:
+        dummy = build_volume(0, np.zeros(3), te, args.tr)
+        seq = pp.Sequence(dummy.system)
+        seq.definitions = dict(dummy.definitions)
+        for _ in range(args.dummy):
+            for i in range(1, len(dummy.block_events) + 1):
+                blk = dummy.get_block(i)
+                rf = blk.rf
+                if rf is not None and rf.use in ('excitation', 'refocusing'):
+                    # Same pulse, tagged 'preparation': still played, but not counted as an imaging
+                    # excitation/refocusing by pypulseq's rf_times, check_seq.py or our bmatrix.py.
+                    # Phase + 180°: pypulseq stores identical pulses once (and the tag with them), so the
+                    # dummy copies must differ; the phase does not change Mz, which is all dummies are for.
+                    rf = copy.copy(rf)
+                    rf.use = 'preparation'
+                    rf.phase_offset = rf.phase_offset + np.pi
+                events = [e for e in (rf, blk.gx, blk.gy, blk.gz) if e is not None]
+                seq.add_block(*events, pp.make_delay(blk.block_duration))   # same timing, no ADC, no labels
+
     for vol, (bi, di) in enumerate(zip(b, dirs)):
         part = matched_volume(bi, di, te, args.tr)
         if seq is None:
@@ -128,6 +157,7 @@ def main():
     seq.set_definition(key='Name', value='dw_se_epi_multivolume')
     seq.set_definition(key='TE', value=te)
     seq.set_definition(key='NVolumes', value=len(b))
+    seq.set_definition(key='DummyScans', value=args.dummy)
     seq.set_definition(key='BValue', value=0 if b[0] == 0 else float(b[0]))   # 1st volume; all in bvals
     ok, report = seq.check_timing()
     if not ok:

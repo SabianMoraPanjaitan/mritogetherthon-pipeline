@@ -14,6 +14,7 @@ b = np.loadtxt(out / 'bvals', ndmin=1)
 g = np.loadtxt(out / 'bvecs', ndmin=2)
 te = seq.get_definition('TE')
 
+nDummy = int(float(seq.get_definition('DummyScans') or 0))   # dummy TRs: pulses tagged 'preparation', not counted
 bMats = b_matrices(seq, te)
 tExc, _ = rf_centers(seq)
 labels = seq.evaluate_labels(evolution='adc')
@@ -32,5 +33,5 @@ for v in range(len(b)):
     print(f'vol {v:2d}  bvals {b[v]:6g}  measured trace {meas:7.1f}  along bvec {along:7.1f}  '
           f'REP {"ok" if repOk else "WRONG"}  {"PASS" if ok else "FAIL"}')
 print(f'\n{len(b) - bad}/{len(b)} volumes match bvals/bvecs, {len(b)} volumes x {nAdc} ADCs, '
-      f'{len(tExc)} excitations, duration {seq.duration()[0]:.1f} s')
+      f'{len(tExc)} excitations (+ {nDummy} dummy TRs before them), duration {seq.duration()[0]:.1f} s')
 sys.exit(1 if bad else 0)
