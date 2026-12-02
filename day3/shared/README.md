@@ -11,8 +11,19 @@ Sigma: mean b0 in mask / SNR.
 SNR 20: sigma approximately 1.510229.
 SNR 10: sigma approximately 3.020459.
 
-score.py currently provides importable NRMSE and single-slice masked SSIM
-functions. Command-line execution and IVIM error scoring are not yet implemented.
+score.py supports command-line NRMSE and single-slice masked SSIM scoring.
+Validated against the clean reference and both noisy datasets.
+IVIM error scoring is not yet implemented.
+
+Run from the repository root:
+
+```bash
+python day3/shared/score.py \
+  --input day3/shared/noisy_snr20.nii.gz \
+  --truth day3/shared/truth.nii.gz \
+  --mask day3/shared/mask.nii.gz \
+  --bvals day3/shared/bvals
+```
 SSIM uses a 7-pixel window, the reference range per volume, and averages
 the local SSIM map within the mask.
 NRMSE is sqrt(sum(error^2) / sum(truth^2)) within the mask.

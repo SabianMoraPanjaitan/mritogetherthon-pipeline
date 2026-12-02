@@ -1,5 +1,7 @@
 import numpy as np
 from skimage.metrics import structural_similarity
+import argparse
+import nibabel as nib
 
 
 def _validate_inputs(output, truth, mask):
@@ -92,3 +94,72 @@ def masked_ssim_per_volume(output, truth, mask):
         values.append(float(ssim_map[slice_mask].mean()))
 
     return np.asarray(values)
+
+
+def parse_arguments():
+    """Read input file paths from the command line."""
+    parser = argparse.ArgumentParser(
+        description="Evaluate denoised DWI images. IVIM scoring is pending."
+    )
+
+    parser.add_argument("--input", required=True, help="Method output NIfTI")
+    parser.add_argument("--truth", required=True, help="Clean reference NIfTI")
+    parser.add_argument("--mask", required=True, help="Evaluation mask NIfTI")
+    parser.add_argument("--bvals", required=True, help="Matching b-values file")
+
+    return parser.parse_args()
+
+
+if __name__ == "__main__":
+    args = parse_arguments()
+
+    output_img = nib.load(args.input)
+    truth_img = nib.load(args.truth)
+    mask_img = nib.load(args.mask)
+
+    output = output_img.get_fdata(dtype=np.float32)
+    truth = truth_img.get_fdata(dtype=np.float32)
+    mask_values = mask_img.get_fdata()
+    bvals = np.loadtxt(args.bvals).reshape(-1)
+
+    # Check shapes, numerical values, and geometry.
+    output, truth, mask = _validate_inputs(output, truth, mask_values)
+
+    if len(bvals) != truth.shape[3]:
+        raise ValueError("bvals count does not match the volume count.")
+    if not np.isfinite(bvals).all() or np.any(bvals < 0):
+        raise ValueError("bvals must be finite and non-negative.")
+
+    if not np.allclose(output_img.affine, truth_img.affine):
+        raise ValueError("Output and truth geometry do not match.")
+    if not np.allclose(mask_img.affine, truth_img.affine):
+        raise ValueError("Mask and truth geometry do not match.")
+
+    print("Input files loaded and checked.")
+    print("Image shape:", truth.shape)
+    print("Mask voxels:", mask.sum())
+    print("Number of b-values:", len(bvals))
+
+
+
+    # Score all volumes.
+    nrmse_all = masked_nrmse(output, truth, mask)
+
+    # Score measurements with b <= 200.
+    low_b = bvals <= 200
+    if not low_b.any():
+        raise ValueError("No measurements with b <= 200.")
+
+    nrmse_low_b = masked_nrmse(
+        output[..., low_b],
+        truth[..., low_b],
+        mask,
+    )
+
+    # Average masked SSIM across volumes.
+    ssim_values = masked_ssim_per_volume(output, truth, mask)
+
+    print(f"NRMSE, all volumes: {nrmse_all:.6f}")
+    print(f"NRMSE, b <= 200: {nrmse_low_b:.6f}")
+    print(f"Mean masked SSIM: {ssim_values.mean():.6f}")
+    print("IVIM scoring: not yet implemented.")
