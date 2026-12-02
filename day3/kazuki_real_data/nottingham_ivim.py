@@ -10,7 +10,9 @@ import numpy as np
 import nibabel as nib
 import matplotlib.pyplot as plt
 
-data_dir = Path.home() / "data/nottingham"
+# Set this to your local Nottingham input directory.
+NOTTINGHAM_DIR = Path.home() / "data/nottingham-placenta-dwi"
+data_dir = NOTTINGHAM_DIR
 source_path = data_dir / "placenta_DWI.nii.gz"
 
 nottingham_img = nib.load(str(source_path))
@@ -637,7 +639,7 @@ for label, params in [
 # %%
 from pathlib import Path
 
-results_dir = Path.home() / "practice/day3/task5/nottingham_results"
+results_dir = Path.home() / "data/zebra-placenta/team05_output/kazuki_nottingham"
 results_dir.mkdir(parents=True, exist_ok=True)
 
 # Save the parameter-map figure

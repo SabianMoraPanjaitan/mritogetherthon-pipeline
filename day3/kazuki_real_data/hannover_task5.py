@@ -11,11 +11,11 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 pipeline_dir = (
-    Path.home() / "practice/day3/task1/publish/day3/team05_pipeline"
+    Path(__file__).resolve().parent.parent / "team05_pipeline"
 )
 
 # Also allow access to the organiser helpers used earlier
-helpers_dir = Path.home() / "practice/day3/process-055T"
+helpers_dir = Path(__file__).resolve().parent.parent / "process-055T"
 
 sys.path.insert(0, str(helpers_dir))
 sys.path.insert(0, str(pipeline_dir))
@@ -117,7 +117,7 @@ print("Elapsed seconds:", round(time.time() - started, 1))
 # %%
 import nibabel as nib
 
-results_h_dir = Path.home() / "practice/day3/task5/hannover_results"
+results_h_dir = Path.home() / "data/zebra-placenta/team05_output/kazuki_hannover"
 results_h_dir.mkdir(parents=True, exist_ok=True)
 
 # Save parameter maps using the source image geometry
