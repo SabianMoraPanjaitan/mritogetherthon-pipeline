@@ -2,7 +2,9 @@
 
 **One line.** The real scan's noise is spatially correlated and sits above the Rician floor, which fools the standard denoiser (MP-PCA). PCA with the noise level measured in the air (genpca), then a noise-floor correction, then a least-squares fit, halves the perfusion-fraction (f) error on a known-truth placenta: **14.5 % → 7.7 %**. Josh's registration + rejection handles motion. The ML denoisers we tried did not beat this classical recipe.
 
-Team: Sabian (pipeline, test sets, final recipe), Argya (notebook, noise analysis, genpca variants), Josh (motion correction), Kazuki (Nottingham + Hannover real-data analysis), Benedictus, Jordan. AI assistants: Claude, GPT/Codex, Gemini/Antigravity.
+**Credit where it started: Argya.** He ran the organiser notebook end to end and first found that this scan's noise is spatially correlated and non-central χ, that plain MP-PCA misjudges σ on it (Henriques 2023), and that genpca with a measured σ plus a noise-floor correction works (his variant V6, notebook §7a). Our final recipe is his V6, confirmed on the 2-compartment known-truth test and applied to the whole placenta.
+
+Team: Argya (organiser notebook, noise analysis, genpca + floor-correction recipe), Sabian (shared test sets and scorer, confirmation tests, whole-placenta run), Josh (motion correction), Kazuki (Nottingham + Hannover real-data analysis), Benedictus, Jordan. AI assistants: Claude, GPT/Codex, Gemini/Antigravity.
 
 ## 1. How we tested (known truth)
 The real scan has no ground truth, so we built a synthetic placenta from it (`team05_pipeline/t5_synth.py`, `t5_shared.py`): the real b0 and the real 1-compartment maps shape a 2-compartment T2*-IVIM image with **known** f, T2*p, Dp, T2*t, Dt. Four test sets: white Rician noise at SNR 20 and 10, SNR 20 + known motion (12 moved volumes, 3 dropouts), and **realistic noise** (non-central χ, neighbour correlation 0.30/0.16, as measured in the scan's air). One scorer for everyone (`t5_shared.py score`): median error of each parameter against the truth.
