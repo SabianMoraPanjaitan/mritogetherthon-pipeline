@@ -24,14 +24,21 @@ import t5_synth as syn
 SH = os.path.join(c.OUT, "shared")
 
 
-def make():
+SETS = [("snr20", 20, False, "rician"), ("snr10", 10, False, "rician"), ("motion_snr20", 20, True, "rician"),
+        ("corr_snr20", 20, False, "corr")]   # corr: correlated non-central chi noise, like the real scan
+
+
+def make(only=None):
     os.makedirs(SH, exist_ok=True)
     data, grad, mask, aff, s = c.load()
     da, g = c.prepare(data, grad)
     P1 = c.fit_1c(da[mask], g)
-    info = {}
-    for name, snr, mot in [("snr20", 20, False), ("snr10", 10, False), ("motion_snr20", 20, True)]:
-        noisy, clean, X, inf = syn.make(data, grad, mask, P1, snr=snr, motion=mot)
+    ip = os.path.join(SH, "info.json")
+    info = json.load(open(ip)) if os.path.exists(ip) else {}
+    for name, snr, mot, noise in SETS:
+        if only and name not in only:
+            continue
+        noisy, clean, X, inf = syn.make(data, grad, mask, P1, snr=snr, motion=mot, noise=noise)
         c.save(noisy, aff, f"shared/{name}.nii.gz")
         inf.pop("motion_truth", None)
         info[name] = inf
@@ -43,14 +50,14 @@ def make():
     print("written to", SH)
 
 
-def score_file(path, set_name, keep_path=None, label=None):
+def score_file(path, set_name, keep_path=None, label=None, objective="rician"):
     data, grad, mask, aff, s = c.load()
     proc = nib.load(path).get_fdata().astype(np.float32)
     clean = nib.load(os.path.join(SH, "clean.nii.gz")).get_fdata().astype(np.float32)
     X = nib.load(os.path.join(SH, "truth_2c.nii.gz")).get_fdata()[mask]
     snr = json.load(open(os.path.join(SH, "info.json")))[set_name]["snr"]
     keep = np.loadtxt(keep_path).astype(bool) if keep_path else None
-    r = syn.score(proc, clean, grad, mask, X, keep=keep, sigma_norm=1 / snr)
+    r = syn.score(proc, clean, grad, mask, X, keep=keep, sigma_norm=1 / snr, objective=objective)
     row = {"label": label or os.path.basename(path), "set": set_name,
            "vols_kept": int(keep.sum()) if keep is not None else grad.shape[0], **r}
     f = os.path.join(SH, "scores.csv")
@@ -62,8 +69,10 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["make", "score"])
     ap.add_argument("path", nargs="?")
-    ap.add_argument("--set", default="snr20", choices=["snr20", "snr10", "motion_snr20"])
+    ap.add_argument("--set", default="snr20", choices=[s_[0] for s_ in SETS])
     ap.add_argument("--keep")
     ap.add_argument("--label")
+    ap.add_argument("--fit", default="rician", choices=["rician", "mse"], help="score: fit objective")
+    ap.add_argument("--only", help="make: comma list of sets to (re)make, e.g. corr_snr20")
     a = ap.parse_args()
-    make() if a.cmd == "make" else score_file(a.path, a.set, a.keep, a.label)
+    make(a.only.split(",") if a.only else None) if a.cmd == "make" else score_file(a.path, a.set, a.keep, a.label, a.fit)

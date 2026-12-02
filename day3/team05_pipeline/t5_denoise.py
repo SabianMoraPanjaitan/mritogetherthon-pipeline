@@ -26,6 +26,12 @@ def mppca(data, mask, patch_radius=2):
     return _in_roi(lambda d: _mppca(d, patch_radius=patch_radius).astype(np.float32), data, mask)
 
 
+def genpca_sigma(data, mask, sigma, patch_radius=2):
+    """PCA denoising with a MEASURED noise level (Argya: plain MP-PCA misjudges sigma on correlated noise)."""
+    from dipy.denoise.localpca import genpca
+    return _in_roi(lambda d: genpca(d, sigma=sigma, patch_radius=patch_radius).astype(np.float32), data, mask)
+
+
 def p2s_dipy(data, bvals, mask, model="ols"):
     from dipy.denoise.patch2self import patch2self
     f = lambda d: patch2self(d, bvals, model=model, b0_threshold=50, b0_denoising=True,

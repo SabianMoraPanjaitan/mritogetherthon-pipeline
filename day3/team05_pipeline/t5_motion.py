@@ -1,5 +1,11 @@
 """Team 05 Day 3 motion handling (Q7 recommendation, workstream 2 baseline).
 
+!! DO NOT USE correct() — known bug, found by Josh (2 Dec). Use Josh's motion method instead.
+   On the CLEAN synthetic image (no noise, no motion) it flags every b >= 300 volume (data/prediction ratio 1.5-7.6x,
+   because a 1-compartment prediction cannot follow 2-compartment data) and shifts unmoved volumes by up to ~10 mm
+   (prediction vs truth correlation only 0.35-0.49; 4408 of 22587 ROI voxels have prediction = 0).
+   Repro: t5_motiondiag.py. s0_map / flag_volumes helpers are still used by t5_synth.
+
 Loop (Q7 / IVIM-Morph idea, classical version):
   1. fit the 1-compartment T2*-ADC model to the current data (direction-averaged)
   2. predict every volume from the fit (S0 x model), so each b/TE volume gets a target with the SAME contrast

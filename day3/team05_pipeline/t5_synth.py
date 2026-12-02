@@ -66,20 +66,37 @@ def rician(img, sigma, seed=2):
                    (sigma * rng.standard_normal(img.shape)) ** 2).astype(np.float32)
 
 
-def make(data, grad, mask, P1, snr=20, motion=False, seed=0):
+def nc_chi_correlated(img, sigma, coils=2, kernel=(0.46, 0.37, 0.0), seed=2):
+    """Noise like the real Hannover scan: non-central chi (sum of squares over `coils`, so the floor sits above
+    Rician) with in-plane spatially correlated noise. kernel = Gaussian sigma (voxels) per axis; 0.46 / 0.37 give
+    neighbour correlations ~0.3 / ~0.16, as measured in the scan's background. Each channel's noise has SD sigma."""
+    rng = np.random.default_rng(seed)
+    out = np.zeros(img.shape, np.float64)
+    k = tuple(kernel) + (0.0,)
+    for _ in range(coils):
+        part = img / np.sqrt(coils)
+        for comp in range(2):
+            n = ndimage.gaussian_filter(rng.standard_normal(img.shape), k)
+            n *= sigma / n.std()
+            out += (part + n) ** 2 if comp == 0 else n ** 2
+    return np.sqrt(out).astype(np.float32)
+
+
+def make(data, grad, mask, P1, snr=20, motion=False, seed=0, noise="rician"):
     X = truth_maps(mask, P1, seed)
     clean = clean_image(data, grad, mask, X)
     sigma = float(np.median(clean[mask][:, 0]) / snr)
-    info = {"snr": snr, "sigma": sigma, "moved": [], "dropped": []}
+    info = {"snr": snr, "sigma": sigma, "noise": noise, "moved": [], "dropped": []}
     img = clean
     if motion:
         img, moved, dropped, mt = apply_motion(clean, grad, mask=mask, seed=seed + 1)
         info.update(moved=moved.tolist(), dropped=dropped.tolist(), motion_truth=mt)
-    return rician(img, sigma, seed + 2), clean, X, info
+    noisy = rician(img, sigma, seed + 2) if noise == "rician" else nc_chi_correlated(img, sigma, seed=seed + 2)
+    return noisy, clean, X, info
 
 
 # ---------------------------------------------------------------- scoring
-def score(proc, clean, grad, mask, X, keep=None, n2c=1500, seed=0, sigma_norm=0.05):
+def score(proc, clean, grad, mask, X, keep=None, n2c=1500, seed=0, sigma_norm=0.05, objective="rician"):
     """Image NRMSE in mask (all volumes) and parameter errors vs truth.
     1c params are scored against the 1c fit of the CLEAN image; 2c params against the true maps (random subset)."""
     keep = np.ones(grad.shape[0], bool) if keep is None else keep
@@ -91,16 +108,21 @@ def score(proc, clean, grad, mask, X, keep=None, n2c=1500, seed=0, sigma_norm=0.
     da, g = c.prepare(proc[..., keep], grad[keep])
     dc, gc = c.prepare(clean, grad)
     Y, Yc = da[mask], dc[mask]
-    P = c.fit_1c(Y, g, "rician", sigma_norm)
+    P = c.fit_1c(Y, g, objective, sigma_norm)
     Pc = c.fit_1c(Yc, gc, "mse")
     for i, n in enumerate(["T2*", "ADC"]):
         rel = (P[:, i] - Pc[:, i]) / Pc[:, i]
         out[f"{n}_medAbsErr%"] = float(100 * np.nanmedian(np.abs(rel)))
         out[f"{n}_bias%"] = float(100 * np.nanmedian(rel))
     idx = np.random.default_rng(seed).choice(len(Y), min(n2c, len(Y)), replace=False)
-    P2 = c.fit_2c_many(Y[idx], g, P[idx], "rician", sigma_norm)
+    P2 = c.fit_2c_many(Y[idx], g, P[idx], objective, sigma_norm)
     for i, n in [(0, "f"), (3, "T2*t"), (4, "Dt")]:
         rel = (P2[:, i] - X[idx, i]) / X[idx, i]
         out[f"{n}_medAbsErr%"] = float(100 * np.nanmedian(np.abs(rel)))
         out[f"{n}_bias%"] = float(100 * np.nanmedian(rel))
     return out
+
+
+def floor_correct(img, sigma, coils=1):
+    """Second-moment noise-floor correction for (non-central chi) magnitude data: E[M^2] = S^2 + 2*L*sigma^2."""
+    return np.sqrt(np.maximum(img.astype(np.float64) ** 2 - 2 * coils * sigma ** 2, 0)).astype(np.float32)
