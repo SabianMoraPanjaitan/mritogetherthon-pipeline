@@ -1,6 +1,6 @@
 # Team 05: placenta diffusion MRI pipeline
 
-MRI TogetherThon 2026 (30 November – 4 December), Team 05: Sabian, Benedictus, Argya, Jordan, Kazuki.
+MRI TogetherThon 2026 (30 November – 4 December), Team 05: Sabian, Benedictus, Argya, Jordan, Kazuki, Josh.
 
 An end-to-end pipeline for placental diffusion (IVIM) MRI, built one stage a day: a diffusion-weighted EPI sequence, its simulation on a digital placenta, image reconstruction, motion correction, and IVIM maps (f, D, D\*). The stage contracts are in [`stages/`](stages) and in the [organisers' pipeline repository](https://github.com/mcencini/mritogetherthon-pipeline).
 
@@ -8,7 +8,7 @@ An end-to-end pipeline for placental diffusion (IVIM) MRI, built one stage a day
 |---|---|---|---|
 | Sequence | 1 | [`day1/`](day1) | ✅ done |
 | Simulation + reconstruction | 2 | [`day2/`](day2) | ✅ done |
-| Post-processing (motion correction) | 3 | `day3/` | to do |
+| Post-processing (denoising + motion correction) | 3 | [`day3/`](day3) | ✅ done |
 | Analysis (IVIM maps, metrics) | 4 | `day4/` | to do |
 | Full pipeline (`run_pipeline.sh`) | 5 | root | to do |
 
@@ -163,7 +163,44 @@ python reconstruct.py            # ../simulation/output/raw.mrd -> output/dwi.ni
 
 ## Day 3 · Post-processing
 
-*To do.*
+**Question:** the organiser notebook fits a T2\*-diffusion model to a real ZEBRA placenta scan (Hannover, 100×100×40, 102 volumes: 12 b-values × 3 directions × 3 echo times). Can we clean the data first, with denoising and motion correction, so the maps are closer to the truth? Full write-up: [`day3/TEAM05_DAY3_SUMMARY.md`](day3/TEAM05_DAY3_SUMMARY.md).
+
+**How we judged it.** The real scan has no ground truth, so we built a synthetic placenta from it with **known** two-compartment maps (f, T2\*p, Dp, T2\*t, Dt), then added noise and motion we control. Every method is scored on the same sets by one scorer ([`t5_shared.py`](day3/team05_pipeline/t5_shared.py)): the median error of each fitted parameter against the truth.
+
+![f error by denoising method](docs/figures/day3_f_error.png)
+
+### What we found
+1. **The scan's noise is not the textbook kind** (Argya). Measured in the air, it is spatially correlated (neighbour correlation 0.30 / 0.16) and non-central χ, with a floor above the Rician one. Plain MP-PCA misreads it and estimates σ about 3× too low, so it removes almost nothing ([Henriques et al. 2023](https://doi.org/10.1162/imag_a_00049)).
+2. **The recipe that works** is Argya's variant V6: PCA with the σ measured in the air (`genpca`), then the noise-floor correction M = √max(M² − ⟨M²⟩<sub>air</sub>, 0), then a least-squares fit. On realistic noise the f error falls from **14.5 % to 7.7 %**; ADC 4.8 %, Dt 6.9 %, T2\*t 3.5 %.
+3. **Never correct twice.** A floor correction followed by a Rician-likelihood fit pushes f down by 13 % at SNR 20 and 29 % at SNR 10.
+4. **Self-supervised ML did not beat PCA.** Patch2Self and our J-invariant MLP denoisers (7 activations, CPU) cleaned the images but left the f error at 11–15 %. These methods assume spatially independent noise ([Wu et al. 2025, Replace2Self](https://doi.org/10.1109/TMI.2025.3552611)), which this scan does not have.
+5. **Motion** (Josh, [`day3/motion/`](day3/motion)): rigid registration to b0 plus rejection of dropout volumes. On the known-motion set, MP-PCA alone gives f 7.1 %, and adding registration + rejection gives **6.6 %**, with 3/3 dropouts caught and 0 good volumes lost. Registering to a one-compartment model prediction failed: that prediction cannot follow two-compartment data ([`t5_motiondiag.py`](day3/team05_pipeline/t5_motiondiag.py)).
+
+### On the real scan
+Whole placenta (9,771 voxels), medians, notebook default → Team 05 recipe: f 0.372 → 0.397, Dt 0.00197 → 0.00182 mm²/s, T2\*t 155 → 158 ms, Dp stuck at a fit bound 15.1 % → 12.5 % of voxels. The measured b0 SNR is about 50–90, not the notebook's default of 20.
+
+**Overall challenge answer** (notebook §7b): use the **two-compartment T2\*-IVIM model**, which wins the voxel-wise BIC in ~89 % of voxels. Trust T2\*t and Dt (3–7 % error on known truth), read f regionally (7–12 %), and treat T2\*p and Dp with caution.
+
+Kazuki ran the same steps on the second real dataset (Nottingham, 19 b-values). MP-PCA changed the maps little and D\* often hits its bound, the same pattern as Hannover ([`day3/kazuki_real_data/`](day3/kazuki_real_data)).
+
+### Files
+| Path | What |
+|---|---|
+| [`day3/team05_notebook/`](day3/team05_notebook) | the organiser notebook, filled in by Argya, with §7a (denoising) and §7b (overall answer) |
+| [`day3/team05_pipeline/`](day3/team05_pipeline) | test sets and scorer (`t5_synth.py`, `t5_shared.py`), denoisers (`t5_denoise.py`), final run (`t5_final.py`), noise tests (`t5_corrtest.py`, `t5_floortest.py`) |
+| [`day3/motion/`](day3/motion) | Josh's motion correction (phantom + ZEBRA) |
+| [`day3/team05_pipeline/antigravity/`](day3/team05_pipeline/antigravity) | PyTorch J-invariant MLP activation sweep |
+
+### Run it
+```bash
+cd ~/team/day3/team05_pipeline
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1   # avoids thread oversubscription (MP-PCA 46 min -> 77 s)
+python t5_shared.py make                     # known-truth test sets -> ~/data/zebra-placenta/team05_output/shared/
+python t5_final.py                           # real scan: before/after maps + summary.csv -> team05_output/final/
+python t5_shared.py score <denoised.nii.gz> --set corr_snr20 --fit mse --label my_method
+```
+
+**Data use.** The scans and everything derived from them (synthetic sets, maps, image figures) stay in `~/data`, outside this repository. Only code and summary numbers are committed here.
 
 ## Day 4 · Analysis
 
