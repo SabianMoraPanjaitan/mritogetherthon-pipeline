@@ -84,3 +84,37 @@ larger at long TE (Q10 A3). Placental numbers need a placenta mask: pass one wit
   across TE mixes T2 into the ADC.
 - σ from the Rayleigh median is exact for one-coil noise only; real multi-coil noise is non-central χ (Day 3), so
   σ and the floor correction are approximate. The scan's integer values also quantise the median (σ = 14 / 1.18).
+
+## `qc_and_segment.py` (notebook §8.5)
+
+Volume QC + placenta segmentation + segmentation QC in one call, with no experts' mask, no prints and no plots:
+
+```
+python day4/analysis/qc_and_segment.py BIDS_DIR OUT_DIR [--protocol team05_protocol.yml]
+```
+
+```python
+from qc_and_segment import qc_and_segment
+flagged, mask, metrics = qc_and_segment(bids_dir, out_dir, protocol=None, segment_fn=None)
+```
+
+- Input: the notebook's BIDS folder (`write_bids`: one series per TE). Output in `OUT_DIR`: `placenta_mask.nii.gz`,
+  `metrics.json`, `flagged.json` (reason per volume), `work/` (DTIPlayground and QSIRecon outputs). About 3 min.
+- §2 QC: DTIPlayground SLICE + INTERLACE with `team05_protocol.yml` (rotation 1.5°, translation 4 mm), plus the
+  background-noise check (σ > 1.5× the scan median). Flagged volumes are named `<series>#<index>`, e.g. `TE117#2`.
+- §5: features (b = 0 at the shortest TE, T2 ratio, QSIRecon MD on the kept volumes), then `segment_fn(features, body)`.
+  Pass your own `segment_fn` to swap the segmentation without touching the rest.
+- §6.2: the same segmentation with no QC and with every threshold ±10 %. `segmentation_ok` = 1 connected piece,
+  150–1200 ml, and every stability Dice ≥ 0.8.
+
+`check_qc_and_segment.py` scores the result on the damaged day-4 scan (it is the only place the experts' mask is read).
+
+| Damaged day-4 scan | Result |
+|---|---|
+| Flagged volumes (notebook numbering) | 4, 7, 10, 20, 52, 55, 58, 93, 95 (same as `day4/qc/`) |
+| Mask vs experts' mask (default `segment()`) | 1064 ml vs 625 ml, Dice 0.51, mean surface distance 13 mm, HD95 54 mm |
+| Stability Dice: no QC / thresholds −10 % / +10 % | 0.91 / 0.73 / 0.82 |
+| `segmentation_ok` | False: the mask grows into neighbouring soft tissue, and the −10 % check catches it without the reference |
+
+The default thresholds are a baseline. The T2 ratio separates fluid (≈ 0.9) and muscle (≈ 0.2) from the placenta, but
+the placenta's band (0.45–0.75) overlaps other soft tissue, and MD in the body is one broad peak.

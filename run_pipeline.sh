@@ -42,7 +42,7 @@ cp "$OUT/bvals" "$OUT/bvecs" "$OUT/recon/"
 stage postprocessing python3 "$REPO/day3/motion/motion_correct.py" --in "$OUT/recon" --out "$OUT/post" --method b0
 
 # 5. Analysis (day 4): -> adc.nii.gz, metrics.json (+ placenta_mask.nii.gz)
-#    TODO: Sabian's day4/analysis/analyze.py; the arguments below are a guess until it exists
+#    day4/analysis/analyze.py (Sabian): ADC, D, f maps + metrics.json
 stage analysis python3 "$REPO/day4/analysis/analyze.py" --in "$OUT/post" --out "$OUT/analysis"
 
 echo; echo "=== timing (wall s, peak KB)"; cat "$LOG"
