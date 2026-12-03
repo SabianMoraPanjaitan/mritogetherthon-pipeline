@@ -1,0 +1,48 @@
+#!/bin/sh
+# Team 05: the whole pipeline, unattended (DRAFT skeleton, Day 4; dry-run on Day 5).
+#
+#   sequence -> simulation -> reconstruction -> post-processing -> analysis
+#
+# Run inside the container, from anywhere:   sh ~/team/run_pipeline.sh [OUT_DIR]
+# Every stage reads and writes the stage contract files (stages/*/README.md) in OUT_DIR.
+# Runtime and peak memory break ties in the final ranking: each stage is timed with python.
+set -eu
+export OMP_NUM_THREADS=1          # one thread per process: avoids the oversubscription found on Day 3
+REPO="$(cd "$(dirname "$0")" && pwd)"
+OUT="${1:-$HOME/data/team05_pipeline_run}"
+mkdir -p "$OUT"
+LOG="$OUT/timing.log"; : > "$LOG"
+
+stage() {   # stage <name> <command...>: runs it, records wall time and peak memory
+  name=$1; shift
+  echo "=== $name"
+  # (no python in the container: python measures wall time and the children's peak RSS)
+  python3 -c 'import resource, subprocess, sys, time
+t = time.time(); rc = subprocess.call(sys.argv[3:])
+kb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+open(sys.argv[2], "a").write(f"{sys.argv[1]:16s} {time.time() - t:8.1f} s {kb / 1024:8.0f} MB peak\n")
+sys.exit(rc)' "$name" "$LOG" "$@"
+}
+
+# 1. Sequence (day 1): -> sequence.seq, bvals, bvecs
+stage sequence python3 "$REPO/day1/sequence/make_sequence.py" --out "$OUT"
+
+# 2. Simulation (day 2): sequence.seq + phantom -> raw.mrd
+stage simulation julia --project=/opt/julia/env "$REPO/day2/simulation/make_raw.jl" \
+  "$OUT/sequence.seq" "$OUT/bvals" "$OUT/raw.mrd"
+
+# 3. Reconstruction (day 2): raw.mrd -> dwi.nii.gz
+mkdir -p "$OUT/recon"
+stage reconstruction python3 "$REPO/day2/reconstruction/reconstruct_dwi.py" "$OUT/raw.mrd" "$OUT/recon/dwi.nii.gz" \
+  --seq "$OUT/sequence.seq" --bvals "$OUT/bvals"
+cp "$OUT/bvals" "$OUT/bvecs" "$OUT/recon/"
+
+# 4. Post-processing (day 3): motion correction + rejection -> corrected dwi.nii.gz, bvals, bvecs
+#    TODO (Day 5): add the Day 3 denoising recipe (genpca + noise-floor correction) after motion correction
+stage postprocessing python3 "$REPO/day3/motion/motion_correct.py" --in "$OUT/recon" --out "$OUT/post" --method b0
+
+# 5. Analysis (day 4): -> adc.nii.gz, metrics.json (+ placenta_mask.nii.gz)
+#    TODO: Sabian's day4/analysis/analyze.py; the arguments below are a guess until it exists
+stage analysis python3 "$REPO/day4/analysis/analyze.py" --in "$OUT/post" --out "$OUT/analysis"
+
+echo; echo "=== timing (wall s, peak KB)"; cat "$LOG"
