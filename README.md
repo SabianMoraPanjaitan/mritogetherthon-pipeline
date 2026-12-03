@@ -9,7 +9,7 @@ An end-to-end pipeline for placental diffusion (IVIM) MRI, built one stage a day
 | Sequence | 1 | [`day1/`](day1) | ✅ done |
 | Simulation + reconstruction | 2 | [`day2/`](day2) | ✅ done |
 | Post-processing (denoising + motion correction) | 3 | [`day3/`](day3) | ✅ done |
-| Analysis (IVIM maps, metrics) | 4 | `day4/` | to do |
+| QC, segmentation, analysis (ADC, D, f maps, metrics) | 4 | [`day4/`](day4) | ✅ done |
 | Full pipeline (`run_pipeline.sh`) | 5 | root | to do |
 
 ---
@@ -202,9 +202,84 @@ python t5_shared.py score <denoised.nii.gz> --set corr_snr20 --fit mse --label m
 
 **Data use.** The scans and everything derived from them (synthetic sets, maps, image figures) stay in `~/data`, outside this repository. Only code and summary numbers are committed here.
 
-## Day 4 · Analysis
+## Day 4 · QC, segmentation and analysis
 
-*To do.*
+**Output:** [`day4/analysis/analyze.py`](day4/analysis/analyze.py) writes `adc.nii.gz` + `metrics.json` (plus `d.nii.gz`, `f.nii.gz`), as the [analysis contract](stages/analysis) asks. [`day4/analysis/qc_and_segment.py`](day4/analysis/qc_and_segment.py) does volume QC and placenta segmentation in one call (notebook §8.5).
+
+**Data.** The organisers' notebook copies the Hannover ZEBRA scan (102 volumes, 3 TEs) and plants four faults in the copy: a slice dropout in volume 4 (b 20) and volume 79 (b 500), motion inside volume 58 (b 300) and extra noise in volume 20 (b 30). We picked our checks and thresholds first and looked at the answer after. The experts' placenta mask is only used to score.
+
+### Volume QC (Josh)
+
+DTIPlayground's SLICE_Check and INTERLACE_Check, plus our own background-noise check. Scripts and full notes: [`day4/qc/`](day4/qc).
+
+![INTERLACE_Check rotation per volume](docs/figures/day4_interlace_rotation.png)
+
+- **We raised the INTERLACE rotation threshold from 0.5° to 1.5°.** Intact volumes sit up to 0.9°: odd and even slices are 8 mm apart, so registering them jitters. At 0.5° the default dropped 20 intact volumes. 1.5° is about one voxel at the edge of the field of view.
+- **That cost us volume 79.** The default only caught it at 0.53°, by luck. Its hole is small and at b 500, where the signal is already low, so no whole-slice check sees it.
+- **Noise needs its own check.** σ of the background (1.4826 × MAD outside the body) is 4.1× the median in volume 20, and no correlation check flags it. We flag σ > 1.5× the median.
+- **Volumes 93 and 95 are probably false alarms.** Both are intact b = 1000 volumes (8.2° and 2.3°), where the signal is lowest and registration is least stable. We kept them dropped: we had decided the rule before scoring.
+
+| Check | Dropped | Planted faults found | Intact dropped |
+|---|---|---|---|
+| DTIPlayground default | 23 | 3 of 4 (4, 58, 79) | 20 |
+| DTIPlayground, rotation 1.5° | 8 | 2 (4, 58) | 6 |
+| Background noise | 1 | 1 (20) | 0 |
+| **Ours: tuned + noise** | **9** | **3 (4, 20, 58)** | **6** |
+
+Our drop list is `[4, 7, 10, 20, 52, 55, 58, 93, 95]`. Volumes 7, 10, 52 and 55 are not planted, but they are real dropouts in the original scan: ZEBRA reads its three TEs after one diffusion preparation, so a real event shows up at all three TEs (4, 7, 10 and 52, 55 are such sets). On the original scan, the analysis drops only those five: `[4, 7, 10, 52, 55]`.
+
+### Placenta segmentation (Kazuki, Argya, Josh)
+
+All methods threshold the same smoothed maps inside the body: b = 0 signal, the T2 ratio (longest ÷ shortest TE), and tensor MD or MSK (mean signal kurtosis). Kazuki's write-up, with KMeans and the rejected trials: [`day4/segmentation/`](day4/segmentation).
+
+![Mask volume vs Dice for every segmentation we tried](docs/figures/day4_segmentation.png)
+
+- **No mask is good enough for placenta-only numbers.** The best Dice is 0.53, against the 0.6–0.8 our literature review found for automatic methods.
+- **The MD window decides between size and overlap.** MD ≥ 3 × 10⁻³ mm²/s gets the volume right (621 mL vs 625) but misses the placenta core (Dice 0.32). A lower window finds more of the placenta but leaks into the fetus and nearby soft tissue (1,000–1,700 mL).
+- **A reference-free check does not track accuracy.** Ours asks for one connected piece, a plausible volume, and Dice ≥ 0.8 against the same segmentation with no QC and with every threshold ±10 %. It fails the team default (Dice 0.51), because the −10 % run grows into soft tissue. Kazuki's similar check passes his MD 3.0–6.0 mask, at Dice 0.32.
+
+### Analysis stage (Sabian)
+
+[`day4/analysis/analyze.py`](day4/analysis/analyze.py) averages the directions of each b-value, removes the noise floor (√max(M² − 2σ², 0), σ from the background median), then fits:
+
+| Map | Fit | b-values (s/mm²) |
+|---|---|---|
+| `adc.nii.gz` | S²-weighted log-linear, mono-exponential | all ≤ 1000 |
+| `d.nii.gz` | same fit | ≥ 200 |
+| `f.nii.gz` | segmented: f = 1 − S0(D fit) / S0(measured) | |
+
+D\* is not fitted: its test-retest error is above 50 % with almost every method in our review. On synthetic data (D = 1.7 × 10⁻³, f = 0.30) it recovers D and f exactly down to SNR 20. On the Day 3 phantom output, the ADC is within −1.4 % of the motion-free truth (R² 0.975).
+
+On the original Hannover scan, one TE at a time, five real dropouts removed, whole-body mask (we have no reliable placenta mask yet):
+
+| TE (ms) | SNR b0 | ADC (×10⁻³ mm²/s) | D (×10⁻³ mm²/s) | f |
+|---|---|---|---|---|
+| 117 | 33 | 3.35 | 1.63 | 0.51 |
+| 161 | 31 | 3.47 | 1.68 | 0.53 |
+| 205 | 27 | 3.44 | 1.64 | 0.54 |
+
+SNR falls with TE, as it should. The ADC is close to that of amniotic fluid (about 3.0 × 10⁻³ at 37 °C), which fills much of the mask. f rises with TE because blood has a longer T2 than tissue.
+
+### Files
+
+| Path | What |
+|---|---|
+| [`day4/qc/`](day4/qc) | QC track: default and tuned DTIPlayground runs, noise check, the reveal table |
+| [`day4/analysis/`](day4/analysis) | `analyze.py` (analysis stage), `hannover_input.py` (split the scan by TE), `qc_and_segment.py` + `team05_protocol.yml` (§8.5), `check_qc_and_segment.py` (scores it against the experts' mask) |
+| [`day4/segmentation/`](day4/segmentation) | Kazuki's `segment.py`, `segment_kmeans.py`, settings and comparison tables |
+| [`day4/qc-segmentation/`](day4/qc-segmentation) | the organiser notebook with Argya's answers |
+| [`day4/make_readme_figures.py`](day4/make_readme_figures.py) | the two figures above |
+
+### Run it
+
+```bash
+cd ~/team
+export OMP_NUM_THREADS=1
+python3 day4/qc/step1_default_qc.py && python3 day4/qc/noisy_volume.py && python3 day4/qc/step2_tuned_qc.py   # ~7 min
+python3 day4/analysis/qc_and_segment.py ~/data/zebra-placenta/day4_output/bids ~/data/zebra-placenta/day4_output/qc_and_segment   # ~3 min
+python3 day4/analysis/hannover_input.py
+for d in ~/data/zebra-placenta/team05_analysis/te*; do python3 day4/analysis/analyze.py --in $d/in --out $d/res; done
+```
 
 ## Day 5 · Full pipeline
 
