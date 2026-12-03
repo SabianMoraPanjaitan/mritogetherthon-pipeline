@@ -4,7 +4,7 @@ Contract (stages/analysis): reads dwi.nii.gz, bvals, bvecs; writes adc.nii.gz (m
 and metrics.json (named numbers). Also writes d.nii.gz and f.nii.gz (segmented IVIM) as further maps.
 
 Choices (literature: Literature/Results/Q9/Q9_quick_lookup.md, Q10/Q10_SLR.md):
-  - noise sigma from the background (Rayleigh second moment), then noise-floor correction of every volume,
+  - noise sigma from the background (Rayleigh median, robust to ghosts), then noise-floor correction of every volume,
     M_c = sqrt(max(M^2 - 2 sigma^2, 0)) (Day 3 recipe);
   - the directions of each b-value are averaged arithmetically before fitting (Q2: geometric means bias IVIM);
   - ADC: weighted log-linear mono-exponential fit on b <= --bmax (default 1000), weights S^2;
@@ -49,16 +49,18 @@ def auto_mask(data, bvals):
     return ndimage.binary_fill_holes(m)
 
 
-def background_sigma(data, mask):
-    """Gaussian sigma from the magnitude background, sigma^2 = <M^2>/2 (Rayleigh), outside the dilated mask.
-    Zero padding is skipped. Returns NaN if there are too few background voxels."""
-    bg = ~ndimage.binary_dilation(mask, iterations=3, structure=np.ones((3, 3, 3)) if mask.shape[2] > 1
+def background_sigma(data, mask, dilate=6):
+    """Gaussian sigma from the magnitude background: sigma = median / sqrt(2 ln 2) (Rayleigh median), over all
+    volumes, outside the mask dilated by `dilate` voxels. The median ignores ghosts and other structured signal in
+    the background, which inflate <M^2> (on the Hannover scan <M^2>/2 gave 26 at TE 117 vs 14 at TE 161; the median
+    gives ~12 at every b and TE). Zero padding is skipped. NaN if there are too few background voxels."""
+    bg = ~ndimage.binary_dilation(mask, iterations=dilate, structure=np.ones((3, 3, 3)) if mask.shape[2] > 1
                                   else np.ones((3, 3, 1)))
     vals = data[bg]                      # (n_bg, n_vol)
     vals = vals[np.all(vals != 0, axis=1)]
     if vals.shape[0] < 50:
         return float("nan")
-    return float(np.sqrt(np.mean(vals ** 2) / 2))
+    return float(np.median(vals) / np.sqrt(2 * np.log(2)))
 
 
 def shell_average(data, bvals):

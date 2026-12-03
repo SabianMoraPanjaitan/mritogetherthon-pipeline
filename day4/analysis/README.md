@@ -15,7 +15,7 @@ OMP_NUM_THREADS=1 python3 day4/analysis/analyze.py --in day3/motion/output --out
 
 | Step | Choice | Source |
 |---|---|---|
-| Noise | σ from the background outside the dilated mask, σ² = ⟨M²⟩/2 (Rayleigh) | Q10 A1 |
+| Noise | σ = median / √(2 ln 2) (Rayleigh median) of the background, outside the mask dilated by 6 voxels | Q10 A1 |
 | Noise floor | every volume: √max(M² − 2σ², 0) | Day 3 recipe |
 | Directions | arithmetic mean of the volumes of each b-value | Q2 (geometric means bias IVIM) |
 | `adc.nii.gz` | weighted (S²) log-linear mono-exponential fit, b ≤ 1000, mm²/s, NaN outside the mask | Q9 lookup B09 |
@@ -42,18 +42,45 @@ relative error), `adc_nrmse`, `adc_truth_slope` and `adc_truth_r2` (QIBA-style).
 |---|---|---|---|
 | 1000 | 0.10 (0.10) | 1.70 ×10⁻³ | 0.300 |
 | 50 | 2.01 (2.00) | 1.70 ×10⁻³ | 0.300 |
-| 20 | 5.02 (5.00) | 1.71 ×10⁻³ | 0.300 |
+| 20 | 5.00 (5.00) | 1.70 ×10⁻³ | 0.300 |
 
 ADC comes out at 2.2 ×10⁻³, above D, as it should: it includes the perfusion signal.
 
-**Day 3 pipeline output** (`day3/motion/output`, 50 volumes, 693 mask voxels): runtime 0.2 s, SNR_b0 53.
-Against the motion-free truth (shifted −4.39 mm): ADC bias −1.2%, NRMSE 0.116, slope 0.93, R² 0.975 over 413 voxels.
+**Day 3 pipeline output** (`day3/motion/output`, 50 volumes, 693 mask voxels): runtime 0.2 s, SNR_b0 89.
+Against the motion-free truth (shifted −4.39 mm): ADC bias −1.4%, NRMSE 0.116, slope 0.93, R² 0.975 over 413 voxels.
+
+**Why the median for σ.** On the Hannover scan, ⟨M²⟩/2 of the background gave σ = 26 at TE 117 but 14 at TE 161:
+ghosts of the body leak into the background, more at short TE where the signal is higher. The Rayleigh median,
+further from the body, gives σ ≈ 12 at every b and every TE, as noise should.
+
+## Hannover scan (one TE at a time)
+
+```bash
+python3 day4/analysis/hannover_input.py          # writes ~/data/zebra-placenta/team05_analysis/te*/in
+for d in ~/data/zebra-placenta/team05_analysis/te*; do python3 day4/analysis/analyze.py --in $d/in --out $d/res; done
+```
+
+`hannover_input.py` splits the scan by TE and leaves out the dropouts that are real in the original scan
+(volumes 4, 7, 10, 52, 55, from the QC track). It never reads the experts' mask for analysis.
+
+Whole-body results (automatic mask, **not** the placenta: there is no reliable automatic placenta mask yet):
+
+| TE (ms) | volumes | σ | SNR_b0 | ADC median (×10⁻³) | D median (×10⁻³) | f median | R² median |
+|---|---|---|---|---|---|---|---|
+| 117 | 33 | 11.9 | 33 | 3.35 | 1.63 | 0.51 | 0.77 |
+| 161 | 32 | 11.9 | 31 | 3.47 | 1.68 | 0.53 | 0.77 |
+| 205 | 32 | 11.9 | 27 | 3.44 | 1.64 | 0.54 | 0.76 |
+
+SNR falls with TE as it should. The ADC near 3.4 ×10⁻³ is the amniotic fluid's (≈ 3.0 ×10⁻³ at 37 °C, Q10 A2),
+which fills much of the mask. f rises with TE: blood has a longer T2 than tissue, so the perfusing fraction looks
+larger at long TE (Q10 A3). Placental numbers need a placenta mask: pass one with `--mask` when it is reliable.
 
 ## Limits
 
 - **The Day 2 phantom has no molecular diffusion**, only in-plane flow, so its ADC is near 0 (median 4.6 ×10⁻⁵),
   34% of voxels are negative, and the mono-exponential R² is low (median 0.26). That is the phantom, not the fit;
   the plausibility metrics are meant for real placenta data.
-- **One echo time assumed.** For multi-echo ZEBRA data, select one TE before running it (Q10 A3); averaging across
-  TE mixes T2 into the ADC.
-- σ from ⟨M²⟩/2 is exact for one-coil Rician noise only; real multi-coil noise is non-central χ (Day 3).
+- **One echo time assumed.** For multi-echo ZEBRA data, select one TE first (`hannover_input.py` does); averaging
+  across TE mixes T2 into the ADC.
+- σ from the Rayleigh median is exact for one-coil noise only; real multi-coil noise is non-central χ (Day 3), so
+  σ and the floor correction are approximate. The scan's integer values also quantise the median (σ = 14 / 1.18).
