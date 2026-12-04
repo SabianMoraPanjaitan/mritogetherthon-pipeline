@@ -1,0 +1,98 @@
+{
+  "method": "3-feature KMeans -> b750/b0 + MSK GMM exclusion -> largest 6-connected component",
+  "model_settings": {
+    "n_components": 2,
+    "covariance_type": "full",
+    "random_state": 0,
+    "n_init": 10,
+    "max_iter": 200,
+    "reg_covar": 1e-06
+  },
+  "exclusion_rule": "Exclude voxels with probability >=0.95 of the component having the lower mean b750/b0",
+  "fit_region": "One-voxel-eroded finite KMeans candidate",
+  "signal_smoothing_sigma_voxels": 1.0,
+  "excluded_volumes": [
+    4,
+    7,
+    10,
+    20,
+    52,
+    55,
+    58,
+    93,
+    95
+  ],
+  "seed_tests": {
+    "1": {
+      "dice_with_baseline": 0.9999625734496052,
+      "volume_ml": 854.976,
+      "n_components": 1,
+      "different_voxels": 1
+    },
+    "2": {
+      "dice_with_baseline": 0.9999625734496052,
+      "volume_ml": 854.976,
+      "n_components": 1,
+      "different_voxels": 1
+    },
+    "3": {
+      "dice_with_baseline": 1.0,
+      "volume_ml": 855.04,
+      "n_components": 1,
+      "different_voxels": 0
+    }
+  },
+  "signal_threshold_tests": {
+    "Signal threshold -10%": {
+      "dice_with_baseline": 0.9933261250512658,
+      "volume_ml": 861.504,
+      "n_components": 1,
+      "different_voxels": 179
+    },
+    "Signal threshold +10%": {
+      "dice_with_baseline": 0.9810401279220284,
+      "volume_ml": 825.984,
+      "n_components": 1,
+      "different_voxels": 498
+    }
+  },
+  "no_qc_test": {
+    "dice_with_baseline": 0.8644924525688963,
+    "volume_ml": 993.536,
+    "n_components": 1,
+    "different_voxels": 3914
+  },
+  "expert_mask_used_in_inference": false,
+  "status": "Best Dice among tested same-scan candidates; exploratory, not a validated placenta mask",
+  "limitations": [
+    "Substantial false-positive and false-negative regions remain.",
+    "Sensitivity to QC conditions remains.",
+    "QC sensitivity factor analysis is incomplete.",
+    "Repeated same-scan exploration; no independent validation."
+  ],
+  "reference_evaluation": {
+    "volume_ml": 855.04,
+    "dice_ref": 0.617007479140547,
+    "precision": 0.534131736526946,
+    "recall": 0.73032442943404,
+    "fp_ml": 398.336,
+    "fn_ml": 168.64000000000001,
+    "mean_surface_distance_mm": 6.610673412056519,
+    "hd95_mm": 16.0,
+    "n_components": 1.0
+  },
+  "selection_caveat": "Multiple candidates were ranked on the same scan used for scoring. Results may be optimistic and are not independent validation.",
+  "comparison_with_graphcut": "Dice 0.617 versus 0.616 is effectively tied. This candidate was retained for its higher recall.",
+  "qc_input_check": {
+    "b0_indices": [
+      0
+    ],
+    "b750_indices": [
+      84,
+      85,
+      86
+    ],
+    "ratio_unchanged_without_qc": true,
+    "remaining_question": "Effects of changes in MSK and the upstream KMeans candidate have not been fully separated."
+  }
+}

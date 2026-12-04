@@ -1,0 +1,51 @@
+{
+  "module": "segment_ratio_msk.py",
+  "function": "segment_ratio_msk",
+  "model_settings": {
+    "n_components": 2,
+    "covariance_type": "full",
+    "random_state": 0,
+    "n_init": 10,
+    "max_iter": 200,
+    "reg_covar": 1e-06
+  },
+  "exclusion_probability": 0.95,
+  "component_selection": "Lowest mean b750/b0 component",
+  "input_preparation": {
+    "te_ms": 117,
+    "signal_ratio": "Mean b750 signal / mean b0 signal",
+    "signal_smoothing_sigma_voxels": 1.0,
+    "msk_fit_bvalues": "b=0 and b>=200, final QC applied",
+    "msk_clip_range": [
+      -0.42857142857142855,
+      3
+    ],
+    "msk_smoothing_sigma_voxels": 1.0,
+    "initial_mask": "Original finite 3-feature KMeans candidate"
+  },
+  "excluded_volumes": [
+    4,
+    7,
+    10,
+    20,
+    52,
+    55,
+    58,
+    93,
+    95
+  ],
+  "export_verification": {
+    "matches_notebook": true,
+    "different_voxels": 0,
+    "mask_voxels": 13360,
+    "module_sha256": "5fd70b1ffa258d1490f6c79c7665f5380dc962644e2368e6d725cb7278324023"
+  },
+  "versions": {
+    "numpy": "2.5.4",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.9.1"
+  },
+  "expert_mask_used_in_inference": false,
+  "status": "Exploratory same-scan candidate; not independently validated",
+  "pipeline_integration_tested": false
+}
