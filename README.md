@@ -1,8 +1,18 @@
 # Team 05: placenta diffusion MRI pipeline
 
-MRI TogetherThon 2026 (30 November – 4 December), Team 05: Sabian, Benedictus, Argya, Jordan, Kazuki, Josh.
+MRI TogetherThon 2026 (30 November – 4 December), Team 05: Sabian, Argya, Jordan, Kazuki, Josh.
 
-An end-to-end pipeline for placental diffusion (IVIM) MRI, built one stage a day: a diffusion-weighted EPI sequence, its simulation on a digital placenta, image reconstruction, motion correction, and IVIM maps (f, D, D\*). The stage contracts are in [`stages/`](stages) and in the [organisers' pipeline repository](https://github.com/mcencini/mritogetherthon-pipeline).
+An end-to-end pipeline for placental diffusion (IVIM) MRI, built one stage a day: a diffusion-weighted EPI sequence, its simulation on a digital placenta, image reconstruction, denoising, motion correction, IVIM maps (ADC, D, f) and a QC report. One command runs all of it:
+
+```bash
+sh ~/team/run_pipeline.sh        # no arguments, about 10 min, writes ~/data/team05_pipeline_run
+```
+
+![The whole pipeline: inputs, the eight stages, and a real picture of what each one writes](docs/figures/pipeline_overview.png)
+
+*Every picture above comes from one clean run of `main` (`bb10356`, 25 volumes, phantom only). Remake it with [`day5/make_pipeline_overview.py`](day5/make_pipeline_overview.py).*
+
+The stage contracts are in [`stages/`](stages) and in the [organisers' pipeline repository](https://github.com/mcencini/mritogetherthon-pipeline).
 
 | Stage | Day | Folder | Status |
 |---|---|---|---|
@@ -10,7 +20,7 @@ An end-to-end pipeline for placental diffusion (IVIM) MRI, built one stage a day
 | Simulation + reconstruction | 2 | [`day2/`](day2) | ✅ done |
 | Post-processing (denoising + motion correction) | 3 | [`day3/`](day3) | ✅ done |
 | QC, segmentation, analysis (ADC, D, f maps, metrics) | 4 | [`day4/`](day4) | ✅ done |
-| Full pipeline (`run_pipeline.sh`) | 5 | root | to do |
+| Full pipeline (`run_pipeline.sh`), six problems found and handled | 5 | root, [`day5/`](day5) | ✅ done |
 
 ---
 
@@ -20,7 +30,7 @@ An end-to-end pipeline for placental diffusion (IVIM) MRI, built one stage a day
 
 ### The b-values: what we measure
 
-We chose 16 b-values from our literature review of placental IVIM: dense below 50 s/mm² for the fast blood signal (f, D\*), b = 0 as the reference, and a few up to 1000 s/mm² for tissue diffusion (D). Each b-value is applied along x, y and z (averaged later in the IVIM analysis), and at b = 750 s/mm² we add 6 non-collinear dual-gradient directions (`[1,±1,0]`, `[1,0,±1]`, `[0,1,±1]`, normalised) to form a 9-direction tensor shell, giving **52 volumes** in total. Why: every placental study in our review uses at least 3 orthogonal directions, and a diffusion tensor needs at least 6 non-collinear ones. FA inside the placenta is low (about 0.2–0.45; Javor et al., 2013; Hutter et al., 2021), while the uterine wall and the perfusion signal are more anisotropic (Slator et al., 2018, 2021). The extra shell lets us measure that instead of assuming it.
+We chose 16 b-values from our literature review of placental IVIM: dense below 50 s/mm² for the fast blood signal (f, D\*), b = 0 as the reference, and a few up to 1000 s/mm² for tissue diffusion (D). Each b-value is applied along x, y and z (averaged later in the IVIM analysis), and at b = 750 s/mm² we add 6 non-collinear dual-gradient directions (`[1,±1,0]`, `[1,0,±1]`, `[0,1,±1]`, normalised) to form a 9-direction tensor shell, giving **52 volumes** in total (on Day 5 the default became a shorter 25-volume design, see [TADRED](#can-we-scan-fewer-b-values-tadred) below). Why: every placental study in our review uses at least 3 orthogonal directions, and a diffusion tensor needs at least 6 non-collinear ones. FA inside the placenta is low (about 0.2–0.45; Javor et al., 2013; Hutter et al., 2021), while the uterine wall and the perfusion signal are more anisotropic (Slator et al., 2018, 2021). The extra shell lets us measure that instead of assuming it.
 
 `0, 3, 5, 10, 20, 35, 50, 75, 100, 150, 200, 250, 350, 500, 750, 1000` s/mm²
 
@@ -32,14 +42,14 @@ A diffusion-weighted spin-echo EPI written in PyPulseq ([`day1/pulseq/level1_beg
 
 | | |
 |---|---|
-| Volumes | 52: 1 × b = 0, 15 b-values × 3 orthogonal directions, + 6 non-collinear directions at b = 750 s/mm² (9-direction DTI shell) |
+| Volumes | **Default, 25** ([`protocol.txt`](day1/sequence/protocol.txt)): 7 b-values × 3 orthogonal directions + 4 b = 0 spread through the scan (volumes 0, 7, 15, 24). **Full design, 52** ([`protocol_full.txt`](day1/sequence/protocol_full.txt)): 1 × b = 0, 15 b-values × 3 directions, + 6 non-collinear directions at b = 750 s/mm² |
 | Geometry | 1 slice, FOV 240 × 240 mm, 64 × 64, 3 mm |
 | Fat sat | Gaussian 90° saturation pulse (`15 ms`, BW `200 Hz`, `−3.4 ppm` = `−217.1 Hz` at `B0 = 1.5 T`) + z spoiler (`+16.2 ms`/TR; `FAT_SAT = True`) |
-| Timing | TE 46.5 ms (shortest that reaches b = 1000), TR 1.5 s (`83.2 ms` active + `1416.9 ms` delay), 2 dummy TRs first, 81.0 s in total |
+| Timing | TE 44.3 ms for the default (46.5 ms in the full design, the shortest that reaches b = 1000), TR 1.5 s (`83.2 ms` active + `1416.9 ms` delay), 2 dummy TRs first (81.0 s in total for 52 volumes) |
 | Readout | EPI, 30 % ramp sampling, partial Fourier 0.75, 3 navigators; every EPI line carries a `LIN` label (k-space line 47 … 0), read on Day 2 as `idx.kspace_encode_step_1` |
-| Checks | organisers' `check_seq.py`: 23 of 24 passed (see dummy scans below) · `verify_volumes.py`: 52/52 volumes match `bvals`/`bvecs` · `check_tensor_design.py`: MD = 0.002 mm²/s, FA = 0.0 |
+| Checks | organisers' `check_seq.py`: 23 of 24 passed (see dummy scans below) · `verify_volumes.py`: every volume (25/25, and 52/52 for the full design) matches `bvals`/`bvecs` · `check_tensor_design.py`: MD = 0.002 mm²/s, FA = 0.0 |
 
-**Dummy scans (added on Day 2).** Two full TRs with RF and gradients but no readout come before the first volume. Without them, the first volume (our only b = 0) starts from full magnetisation, while every later volume only recovers to the T1 steady state: 1 − e^(−TR/T1) = 1 − e^(−1.5/1.65) ≈ 61 % in the placenta phantom. The Day 2 simulation showed this: b = 0 came out about 1.6× brighter than everything else, which an IVIM fit would read as a fake blood fraction of about 0.4. The dummy pulses are tagged `preparation` (and phase-shifted 180°, so PyPulseq stores them separately), so they are played but not counted as imaging excitations. The one failed organisers' check is the total-duration rule (81.0 s ≠ 52 × 1.5 s), which assumes no dummy scans. `make_sequence.py --dummy 0` builds the old version.
+**Dummy scans (added on Day 2).** Two full TRs with RF and gradients but no readout come before the first volume. Without them, the first volume (our only b = 0) starts from full magnetisation, while every later volume only recovers to the T1 steady state: 1 − e^(−TR/T1) = 1 − e^(−1.5/1.65) ≈ 61 % in the placenta phantom. The Day 2 simulation showed this: b = 0 came out about 1.6× brighter than everything else, which an IVIM fit would read as a fake blood fraction of about 0.4. The dummy pulses are tagged `preparation` (and phase-shifted 180°, so PyPulseq stores them separately), so they are played but not counted as imaging excitations. On Day 5 we found that the fat-sat pulse inside the dummy TRs did not get that 180° shift, which tipped water by about 1.6° and left the first b = 0 about 1.8 % dark (Sabian); it is shifted too now (Kazuki). The one failed organisers' check is the total-duration rule (81.0 s ≠ 52 × 1.5 s), which assumes no dummy scans. `make_sequence.py --dummy 0` builds the old version.
 
 ![One volume of the sequence: RF, readout, phase and slice gradients](docs/figures/day1_sequence_diagram.png)
 
@@ -57,7 +67,7 @@ In [`day1/placenta_b_optimisation.ipynb`](day1/placenta_b_optimisation.ipynb) we
 
 ![Error at SNR 15, 30 and 50](docs/figures/day1_snr_stress_test.png)
 
-The full protocol (52 volumes, 78 s) is our default. The 8-value TADRED design (22 volumes, 33 s) can be built by editing [`day1/sequence/protocol.txt`](day1/sequence/protocol.txt) and rerunning `make_sequence.py`.
+**Since Day 5 the 8-value TADRED design is the default**, with three extra b = 0 spread through the scan as a steady reference: 25 volumes in [`protocol.txt`](day1/sequence/protocol.txt). It halves the pipeline's runtime (see [Day 5](#day-5--full-pipeline)). The 52-volume design is kept in [`protocol_full.txt`](day1/sequence/protocol_full.txt); copy it over `protocol.txt` to build it.
 
 ### Run it
 
@@ -283,101 +293,71 @@ for d in ~/data/zebra-placenta/team05_analysis/te*; do python3 day4/analysis/ana
 
 ## Day 5 · Full pipeline
 
-`run_pipeline.sh` at the root runs all five stages in order, with no arguments and no manual steps:
+[`run_pipeline.sh`](run_pipeline.sh) at the root runs nine timed stages in order, with no arguments and no manual steps:
 
-    sequence -> simulation -> reconstruction -> post-processing -> analysis
+    sequence -> simulation -> noise -> reconstruction -> denoising -> postprocessing -> labels -> analysis -> qc
 
-Each stage reads the previous stage's files from `~/data/team05_pipeline_run` and writes its own there (the stage contracts are in `stages/*/README.md`).
+Each stage reads the previous stage's files from `~/data/team05_pipeline_run` and writes its own there (the stage contracts are in `stages/*/README.md`). The [overview figure](#team-05-placenta-diffusion-mri-pipeline) at the top shows one picture per stage.
 
 ### Timing
 
-We ran it the way the organisers will: a fresh home folder holding only `team/` (a clone of `main` at `191e3f0`) and `material/`, a throwaway container on the latest environment image (`c3d462d`), and `bash team/run_pipeline.sh` with no arguments. It exited 0 after 1051 s (17 min 31 s), container start included.
+We ran it the way the organisers will: a fresh home folder holding only `team/` (`main` at `bb10356`) and `material/` (read-only), a throwaway container on the latest environment image, and `sh team/run_pipeline.sh` with no arguments. It exited 0 after **574 s (9.6 min)**.
 
 | Stage | Wall time | Peak memory |
 |---|---|---|
-| 1. Sequence | 132.1 s | 749 MB |
-| 2. Simulation | 864.9 s | 3322 MB |
-| 3. Reconstruction | 21.1 s | 100 MB |
-| 4. Post-processing | 28.8 s | 226 MB |
-| 5. Analysis | 0.9 s | 104 MB |
+| 1. Sequence | 58.1 s | 751 MB |
+| 2. Simulation | 439.0 s | 3298 MB |
+| 3. Noise | 0.3 s | 68 MB |
+| 4. Reconstruction | 11.2 s | 95 MB |
+| 5. Denoising | 2.2 s | 118 MB |
+| 6. Motion correction (`postprocessing`) | 57.0 s | 222 MB |
+| 7. Labels + analysis | 4.4 s | 121 MB |
+| 8. QC | 0.6 s | 77 MB |
 
-The simulation is 82 % of the runtime and sets the memory peak. Every stage runs with `OMP_NUM_THREADS=1`, because on Day 3 thread oversubscription made MP-PCA denoising take 46 min instead of 77 s.
-
-### What each stage produces
-
-The images below come from the phantom run above, not from the scan.
-
-![Stage 1: k-space samples of one volume and the b-value of each of the 52 volumes](docs/figures/day5_stage1_sequence.png)
-
-![Stage 2: raw signal of the first simulated volume](docs/figures/day5_stage2_simulation.png)
-
-![Stage 3: reconstructed images at b = 0, 200 and 1000 s/mm²](docs/figures/day5_stage3_reconstruction.png)
-
-![Stage 4: the same b-values after motion correction](docs/figures/day5_stage4_postprocessing.png)
-
-![Stage 5: ADC, D and f maps inside the automatic mask](docs/figures/day5_stage5_analysis.png)
+The simulation is 77 % of the runtime and sets the memory peak. The same run with the 52-volume design took 1057 s. Every stage runs with `OMP_NUM_THREADS=1`, because on Day 3 thread oversubscription made MP-PCA denoising take 46 min instead of 77 s.
 
 ### What the numbers say
 
-The pipeline phantom (the organisers' `ivs + outer`) has relaxation and maternal blood flow, but **no diffusion**. So the
-true ADC of static tissue is 0, and in the blood space any decay with b comes from the flow alone. Over the whole mask
-this looks broken (median ADC 4.0 ×10⁻⁵ mm²/s, 37 % negative, 10 % in the placenta range 1.0–3.5 ×10⁻³, median R² 0.33),
-but a whole-mask placenta window is the wrong yardstick for this phantom. Split by region with
-[`phantom_labels.py`](day4/analysis/phantom_labels.py) (from the phantom's spin positions), the fit gives the right answer:
+The pipeline phantom (the organisers' `ivs + outer`) has relaxation and maternal blood flow, but **no diffusion**. So the right answers are known: static tissue must keep S(b)/S(0) = 1 and an ADC of 0, and any decay in the blood space comes from the flow alone. A whole-mask placenta window is the wrong yardstick for this phantom (median ADC 3.8 ×10⁻⁵ mm²/s, 38 % negative), so [`phantom_labels.py`](day4/analysis/phantom_labels.py) splits the mask by region from the phantom's own spin positions. The labels are used for scoring only, never in the fit.
 
-| Region | Voxels | ADC median (×10⁻⁵ mm²/s) | \|ADC\| < 10⁻⁴ | Negative |
+| Region | Voxels | ADC median (×10⁻⁵ mm²/s) | IQR (×10⁻⁵) | Negative |
 |---|---|---|---|---|
-| Static tissue (truth 0) | 144 | **−0.9** | 70 % | 56 % |
-| Blood space (flow only) | 367 | 3.3 (IQR 73) | 50 % | 40 % |
-| Mixed edge voxels | 183 | 16 | 36 % | 18 % |
+| Static tissue (truth 0) | 153 | **−2.3** | 15 | 60 % |
+| Blood space (flow only) | 367 | 3.6 | 90 | 38 % |
+| Mixed edge voxels | 184 | 21 | 74 | 21 % |
 
-Static tissue fits to 0, and about half the values are negative because they scatter around a true value of 0.
-`metrics.json` now reports these as `static_*` (with `static_adc_ok`: \|median\| < 10⁻⁴) and `blood_*`. The spread in static
-tissue (IQR 1.1 ×10⁻⁴) is most likely the flow ghosts that reach it along the phase-encoding axis.
+Static tissue fits to 0 (`static_adc_ok`: \|median\| < 10⁻⁴), and about half the values are negative because they scatter around a true value of 0. Its signal stays within 3.5 % of b = 0 at every b (1.010, 1.016, 1.013, 1.007, 1.023, 1.035, 1.029 at b = 10 … 750). That remaining bias is the flow ghosts of problem 1 below.
 
-### Files
+**QC** ([`day4/qc/pipeline_flags.py`](day4/qc/pipeline_flags.py), Sabian) adds a `qc` block to `metrics.json` and writes `analysis/qc.json`. It flags a bad run but never stops it. On this run all seven checks pass:
 
-| File | What it does |
-|---|---|
-| [`run_pipeline.sh`](run_pipeline.sh) | runs all five stages, times each one, writes `timing.log` |
-| [`day5/make_readme_figures.py`](day5/make_readme_figures.py) | the five figures above, from a pipeline run |
+| Check | Value | Limit |
+|---|---|---|
+| motion (largest shift found, voxels) | 0.21 | 1 |
+| rejected volumes | 0 of 25 | 20 % |
+| fit coverage | 100 % | 90 % |
+| mask size (fraction of the image) | 0.17 | 0.02–0.6 |
+| SNR at b = 0 | 22.7 | 10 |
+| b = 0 consistency (spread of the 4 b = 0) | 1.1 % | 2 % |
+| static bias (worst S(b)/S(0) − 1) | 3.5 % | 5 % |
 
-### Run it
+### Six problems we found, and what we did
 
-```bash
-sh ~/team/run_pipeline.sh                      # ~18 min, writes ~/data/team05_pipeline_run
-python3 ~/team/day5/make_readme_figures.py     # the five figures (inside the container)
-```
+On Day 5 we reviewed the whole pipeline against the literature and against what the phantom must give. The full write-up with before/after figures is the team PDF shared in Slack.
 
----
+| # | Problem | What we did | Status |
+|---|---|---|---|
+| 1 | Flowing blood ghosts onto static tissue, which reads up to 6 % too bright at b > 0 | Diagnosed; optional flow-compensated mode `DIFFUSION=m2` (Sabian). Default kept on purpose, see below | explained, option added |
+| 2 | The only b = 0 read about 2 % dark | 4 b = 0 spread through the scan and averaged (Kazuki); fat-sat phase in the dummy TRs (Sabian, Kazuki) | ✅ fixed |
+| 3 | Scoring a no-diffusion phantom against a placenta ADC window | Score each region against its own target, plus static S(b)/S(0) per b (Sabian) | ✅ fixed |
+| 4 | The simulation had no noise, so denoising had nothing to do | Complex Gaussian noise in k-space (σ = 107, SNR 25), PCA denoising before motion correction (Argya, Josh) | ✅ fixed |
+| 5 | Motion correction moved a phantom that does not move (up to 0.6 mm) | Still-series guard: if every shift found is below 0.25 voxel, copy the volumes unchanged (Sabian) | ✅ fixed |
+| 6 | 17.6 min per run, 82 % of it simulation | 25-volume TADRED protocol: 574 s (Kazuki) | ✅ fixed |
 
-*AI tools were used for the literature review and to help write the code. All cells were run and all results were checked by the team.*
+#### Problem 1: why the default is not flow-compensated
 
+Static tissue reads brighter at b > 0. Cause: the moving blood picks up phase in the diffusion gradients, from its velocity (about 2/3) and acceleration (most of the rest), and that signal ghosts along the phase-encode axis onto static tissue. Readout motion, crushers and partial Fourier were tested and ruled out as the main cause.
 
-## Short-protocol validation (Problems 2 + 6)
-
-The 25-volume candidate (21 diffusion-weighted + 4 b0) completed
-the full local noisy pipeline in **401.9 s**, peak **3.24 GiB**,
-exit 0, with all 25 volumes retained.
-This used a fresh output directory, not a fresh-HOME no-argument test.
-The first-b0 offset remains unresolved; averaging changed the reference.
-The short design does not identify a full diffusion tensor.
-
-[Protocol, measured timings, b0 comparisons and limitations](day5/short_protocol/README.md).
-
-## Problem 1: flow-compensated reference run
-
-Static tissue reads brighter at b > 0 (it should equal b = 0: the phantom has no diffusion). Cause: the moving blood
-picks up phase in the diffusion gradients, from its velocity (about 2/3) and acceleration (most of the rest), and that
-signal ghosts along the phase-encode axis onto static tissue. Readout motion, crushers and partial Fourier were
-tested and ruled out as the main cause.
-
-`DIFFUSION=m2 sh run_pipeline.sh OUT` builds the same protocol with velocity- and acceleration-compensated encoding
-(M1 = M2 = 0). **The default run is unchanged (mono)**: compensation also removes the flow decay IVIM measures, so
-m2 is a reference run to pair with the default one, not a replacement. `day1/sequence/compare_modes.py MONO M2`
-compares the two.
-
-Full pipeline, 25-volume protocol, noise-free (`NOISE_SIGMA=0`), both runs exit 0 and QC pass:
+`DIFFUSION=m2 sh run_pipeline.sh OUT` builds the same protocol with velocity- and acceleration-compensated encoding (M1 = M2 = 0). Full pipeline, 25-volume protocol, noise-free (`NOISE_SIGMA=0`), both runs exit 0 and QC pass:
 
 | b | static S(b)/S(0), mono | static, **m2** | blood, mono | blood, m2 | flow signal (pair) |
 |---|---|---|---|---|---|
@@ -387,6 +367,34 @@ Full pipeline, 25-volume protocol, noise-free (`NOISE_SIGMA=0`), both runs exit 
 | 750 | 1.053 | **1.011** | 0.859 | 0.987 | 0.870 |
 | max off 1.00 | 6.2 % | **1.1 %** | | | |
 
-m2 meets the done-check (static within 1.00 ± 0.02). The blood keeps ~99 % of its signal in m2, so the flow signal
-is the mono / m2 ratio. Cost: TE and the sequence build are longer (sequence stage 131 s against 71 s).
-Details: `team05-pipeline-problems-v3.pdf`, problem 1.
+m2 brings static tissue within 1.00 ± 0.02, but the blood then keeps about 99 % of its signal: **compensation also removes the flow decay that IVIM measures**, so f would come out near 0. The default stays monopolar on purpose. m2 is a reference to pair with it (the flow signal is the mono / m2 ratio, [`compare_modes.py`](day1/sequence/compare_modes.py)); a paired acquisition is future work. m2 costs a longer TE and sequence build (131 s against 71 s).
+
+#### Problems 2 + 6: the shorter protocol
+
+25 volumes: 21 diffusion-weighted (b = 10, 20, 200, 250, 350, 500, 750 s/mm², three orthogonal directions each) plus four b = 0 at volumes 0, 7, 15 and 24. In the clean run above the four b = 0 read 1.005, 0.989, 1.004 and 1.002 of their mean in static tissue. The fat-sat fix removed the dark first b = 0; the small dip left at volume 7 most likely comes from the flow (each volume lands at a different point of the 1 s flow cycle), and averaging the four absorbs it. Three directions cannot identify a full diffusion tensor. Timings, b = 0 comparisons and limitations: [`day5/short_protocol/`](day5/short_protocol/README.md).
+
+### Files
+
+| File | What it does |
+|---|---|
+| [`run_pipeline.sh`](run_pipeline.sh) | runs the nine stages, times each one, writes `timing.log` |
+| [`day2/simulation/add_noise.py`](day2/simulation/add_noise.py), [`day5/noise/`](day5/noise) | the noise stage and its checks |
+| [`day3/denoising/denoise_dwi.py`](day3/denoising/denoise_dwi.py), [`noise_floor.py`](day3/denoising/noise_floor.py) | the denoising stage |
+| [`day4/analysis/phantom_labels.py`](day4/analysis/phantom_labels.py) | region labels from the phantom's spin positions (scoring only) |
+| [`day4/qc/pipeline_flags.py`](day4/qc/pipeline_flags.py), [`test_pipeline_flags.py`](day4/qc/test_pipeline_flags.py) | the QC stage and its 10 test cases |
+| [`day1/sequence/compare_modes.py`](day1/sequence/compare_modes.py), [`check_moments.py`](day1/sequence/check_moments.py) | problem 1: compares a mono and an m2 run, checks the gradient moments |
+| [`day5/short_protocol/`](day5/short_protocol) | problems 2 + 6: timings and b = 0 comparisons |
+| [`day5/make_pipeline_overview.py`](day5/make_pipeline_overview.py) | the overview figure at the top, from a pipeline run |
+
+### Run it
+
+```bash
+sh ~/team/run_pipeline.sh                                 # default: 25 volumes, noise, ~10 min
+NOISE_SIGMA=0 sh ~/team/run_pipeline.sh ~/data/clean       # noise-free, skips denoising
+DIFFUSION=m2 sh ~/team/run_pipeline.sh ~/data/m2           # flow-compensated reference (problem 1)
+python3 ~/team/day5/make_pipeline_overview.py              # the overview figure (inside the container)
+```
+
+---
+
+*AI tools were used for the literature review and to help write the code. All cells were run and all results were checked by the team.*
