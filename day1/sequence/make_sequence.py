@@ -131,7 +131,7 @@ def main():
             for i in range(1, len(dummy.block_events) + 1):
                 blk = dummy.get_block(i)
                 rf = blk.rf
-                if rf is not None and rf.use in ('excitation', 'refocusing'):
+                if rf is not None and rf.use in ('excitation', 'refocusing', 'saturation'):
                     # Same pulse, tagged 'preparation': still played, but not counted as an imaging
                     # excitation/refocusing by pypulseq's rf_times, check_seq.py or our bmatrix.py.
                     # Phase + 180°: pypulseq stores identical pulses once (and the tag with them), so the
