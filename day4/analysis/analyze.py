@@ -114,7 +114,7 @@ def fit_maps(data, bvals, mask, sigma, bmax, bmin_d, floor=True):
     s0_d, d, _ = loglin_fit(v, b, (b >= bmin_d) & (b <= bmax))
     with np.errstate(divide="ignore", invalid="ignore"):
         f = 1 - s0_d / s0_meas
-    return {"adc": adc, "r2": r2, "d": d, "f": f, "b": b}
+    return {"adc": adc, "r2": r2, "d": d, "f": f, "b": b, "sig": v}
 
 
 def to_volume(vals, mask):
@@ -148,6 +148,15 @@ def region_scores(m, mask, labels_path):
         if name == "static":
             out["static_adc_within_tolerance_fraction"] = float((np.abs(fin) < STATIC_ADC_TOL).mean())
             out["static_adc_ok"] = bool(abs(np.median(fin)) < STATIC_ADC_TOL)
+            # static tissue should not change with b at all: median S(b)/S(0) per b, target 1.00.
+            # A jump at every b > 0 goes into the fit intercept, so the ADC check above cannot see it
+            # (problems 1 and 2 of the Day 5 review); this shows it, and when it is fixed.
+            s = m["sig"][sel]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                ratio = np.nanmedian(s / s[:, m["b"] < 1].mean(1, keepdims=True), axis=0)
+            out["static_signal_ratio_target"] = 1.0
+            out["static_signal_ratio_by_b"] = {f"{b:g}": round(float(r), 4) for b, r in zip(m["b"], ratio)}
+            out["static_signal_ratio_max_deviation"] = round(float(np.nanmax(np.abs(ratio - 1))), 4)
         else:
             out[f"{name}_d_median"] = stats(m["d"][sel], "x")["x_median"]
             out[f"{name}_f_median"] = stats(m["f"][sel], "x")["x_median"]

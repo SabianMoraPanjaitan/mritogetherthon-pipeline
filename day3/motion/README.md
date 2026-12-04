@@ -18,6 +18,29 @@ statistics, no learning.
    prediction; ZEBRA: against the median of the volume's (b, TE) group.
 4. **Reject** flagged volumes, never a b = 0 volume or a whole b-value; rotate `bvecs`
    by each volume's in-plane rotation.
+5. **Still-series guard** (Day 5, pipeline review problem 5). With no motion, registration
+   still finds small fake shifts, and resampling with them changed every volume by 1–4 %.
+   If the largest 95th-percentile displacement over the mask is below 0.25 voxel
+   (0.94 mm) for every volume, all volumes are copied unchanged (`--still-threshold`,
+   0 = off). Volumes flagged by the signal-drop test are left out of this decision (they
+   are rejected anyway). Tested 4 Dec:
+
+   | Run | d95 median / max | Guard | Result |
+   |---|---|---|---|
+   | Still phantom (4 Dec pipeline) | 0.11 / 0.63 mm | on | output = input exactly; rejected none, as before |
+   | Full pipeline with noise (SNR 25) + denoising | 0.16 / 0.61 mm | on | output = denoised input exactly; guard off would change 1.1 % mean, 3.8 % max |
+   | Still phantom, one volume darkened to 30 % | 0.10 / 0.51 mm | on | that volume rejected, the other 51 unchanged |
+   | Day 2 breathing + kicks, no noise | 2.66 / 33.95 mm | off | NRMSE 0.0531, SSIM 0.987, rejected 26, 46 (unchanged) |
+   | Same, SNR 20 (seed 42) | 2.80 / 34.92 mm | off | rejected 26, 46 (unchanged) |
+
+   The threshold is our choice, tested on these runs only. Known limits (from an external
+   review, 4 Dec): one real twitch above 0.94 mm switches the guard off and every volume is
+   resampled as before; real motion that stays below 0.94 mm throughout is not corrected.
+   Deciding per volume instead (copy only volumes below 0.94 mm) was slightly worse on the
+   breathing run (NRMSE 0.0531 → 0.0548; SNR 20: 0.0699 → 0.0718), so correcting small real
+   motion does help. Untested: SNR 10. `--interp bspline` is also available: NRMSE 0.0498
+   without noise, but at SNR 20 it falsely rejected volumes 50 and 51, so linear stays the
+   default.
 
 Also tried (in `motion_correct.py`): registering each volume to its own IVIM-model
 prediction, iterated (Q7's recommendation; `--method model`). On this phantom it is as

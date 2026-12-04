@@ -58,3 +58,32 @@ The planted faults were:
 5. **Dropping volumes is costly with 3 directions.** Dropping one volume leaves 2 directions in its
    shell, which biases MD where diffusion is anisotropic (SLR Q3). Slice-level exclusion or a robust
    fit would lose less.
+
+## Pipeline QC flags (Day 5, task 11)
+
+`pipeline_flags.py --run OUT` is stage 6 of `run_pipeline.sh`. It says when a run went wrong, and why: it adds a
+`qc` block to `analysis/metrics.json` (and writes `analysis/qc.json`). Every check keeps its measured value, its
+limit and a status: `pass`, `flag`, `not_applicable` or `missing`. It never stops the run.
+
+| Check | Value | Flag when |
+|---|---|---|
+| `motion` | largest d95 displacement registration **found**, in voxels (before the still guard sets identity) | > 1 voxel |
+| `rejected` | fraction of volumes rejected by `motion_correct.py` | > 20 % |
+| `fit_coverage` | finite ADC fits / mask voxels | < 90 % |
+| `mask_size` | mask voxels / image voxels | outside 2–60 % |
+| `snr` | `snr_b0` from `analyze.py` | < 10 |
+| `b0_consistency` | max \|b0_i / mean − 1\| in static tissue (or the mask); needs ≥ 2 b = 0 volumes | > 2 % |
+| `static_bias` | phantom only: max \|S(b)/S(0) − 1\| in static tissue over every b > 0 | > 5 % |
+
+The limits are engineering choices for this pipeline, not literature constants. R² is not used: static tissue has a
+flat curve, where R² is undefined. `static_bias` is `not_applicable` on real data (no known static tissue).
+
+**Test** (`test_pipeline_flags.py`, 10 cases, all pass): quiet on the clean run (main + problem 3 follow-up +
+problem 5 fix) and on 4 identical b = 0 volumes; each flag fires on its own broken case: Day 3 breathing (motion,
+9.1 voxels), 12 of 52 volumes rejected, a 4-voxel mask, one of 4 b = 0 volumes +3 %, +10 % on one b > 0 volume,
+and a missing `transforms.npz` (motion + rejected `missing`). Noise ×6 (SNR 2.6) flags `snr`, `fit_coverage` (28 %)
+and `static_bias` together: the fits fail and the noise floor biases S(b)/S(0). Without phantom labels,
+`static_bias` is `not_applicable`.
+
+Not tested: thresholds on real placenta scans (they need calibrating per SNR and use), and the clean run sits close to
+the `static_bias` limit (0.0485 against 0.05) because of problem 1.

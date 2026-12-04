@@ -40,6 +40,9 @@ relative error), `adc_nrmse`, `adc_truth_slope` and `adc_truth_r2` (QIBA-style).
 With `--labels` (from `phantom_labels.py`: 1 static, 2 blood, 3 mixed), per region: `<region>_voxels`, `_adc_median/iqr/mean`,
 `_adc_negative_fraction`; for blood and mixed also `_d_median`, `_f_median`. Static tissue is scored against its truth,
 ADC = 0: `static_adc_within_tolerance_fraction` (|ADC| < 10⁻⁴ mm²/s) and `static_adc_ok` (|median| < 10⁻⁴).
+Static tissue should also not change with b at all: `static_signal_ratio_by_b` is the median S(b)/S(0) per b (target
+1.00, on the floor-corrected shell averages the fit uses) and `static_signal_ratio_max_deviation` its worst |ratio − 1|.
+A jump at every b > 0 goes into the fit intercept, so the ADC check cannot see it; this one does.
 
 ## Checks (3 Dec)
 
@@ -88,6 +91,13 @@ larger at long TE (Q10 A3). Placental numbers need a placenta mask: pass one wit
   34% of voxels are negative, and the mono-exponential R² is low (median 0.26). That is the phantom, not the fit;
   the plausibility metrics are meant for real placenta data. On the phantom, use `--labels`: on the 4 Dec clean run,
   static tissue gives a median ADC of −0.9 ×10⁻⁵ (70 % within ±10⁻⁴ of the truth, 0), `static_adc_ok` true.
+  But static S(b)/S(0) is 1.03–1.06 at every b > 0 (max deviation 0.058), not 1.00: the b > 0 images are brighter
+  than b0 (review problems 1 and 2).
+- **`blood_f_median` is near 0 (−0.025), not a blood fraction.** The blood label is every voxel the flow ever
+  touches over the 501 time points, and about ¾ of them barely decay (median S(1000)/S(0) ≈ 1.0); only the quarter
+  with S(1000)/S(0) < 0.61 shows IVIM-like decay (f median +0.39). The b > 0 jump above then pushes the
+  barely-decaying voxels below 0: dividing it out moves the median to +0.016. Read `blood_*` as "the flow region",
+  not as pure blood.
 - **One echo time assumed.** For multi-echo ZEBRA data, select one TE first (`hannover_input.py` does); averaging
   across TE mixes T2 into the ADC.
 - σ from the Rayleigh median is exact for one-coil noise only; real multi-coil noise is non-central χ (Day 3), so
