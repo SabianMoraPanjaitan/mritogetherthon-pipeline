@@ -9,6 +9,9 @@ OMP_NUM_THREADS=1 python3 day4/analysis/analyze.py --in day3/motion/output --out
 # optional: score the ADC against the motion-free truth (moved into the output's frame, see day3/motion/README.md)
 #   --truth DIR_WITH_truth_dwi.nii.gz_AND_bvals  --truth-shift-mm -4.39
 # optional: --mask placenta_mask.nii.gz (e.g. from qc_and_segment), --bmax 1000, --bmin-d 200, --no-floor-correction
+# phantom runs: score each region against its own target (run_pipeline.sh does this)
+python3 day4/analysis/phantom_labels.py --like RUN/recon/dwi.nii.gz --out RUN/labels.nii.gz   # ~8 s
+#   then add --labels RUN/labels.nii.gz
 ```
 
 ## What it does, and why
@@ -33,6 +36,10 @@ Fit setup (`b_values`, `adc_b_range`, `d_b_range`, `floor_correction`, `mask_sou
 `adc_fit_fraction`, `adc_negative_fraction`, `f_out_of_0_1_fraction`), plausibility (`adc_in_tissue_range_fraction`
 for 1.0–3.5 ×10⁻³ mm²/s, the placenta/fluid window) and `runtime_s`. With `--truth`, also `adc_bias_pct` (median
 relative error), `adc_nrmse`, `adc_truth_slope` and `adc_truth_r2` (QIBA-style).
+
+With `--labels` (from `phantom_labels.py`: 1 static, 2 blood, 3 mixed), per region: `<region>_voxels`, `_adc_median/iqr/mean`,
+`_adc_negative_fraction`; for blood and mixed also `_d_median`, `_f_median`. Static tissue is scored against its truth,
+ADC = 0: `static_adc_within_tolerance_fraction` (|ADC| < 10⁻⁴ mm²/s) and `static_adc_ok` (|median| < 10⁻⁴).
 
 ## Checks (3 Dec)
 
@@ -79,7 +86,8 @@ larger at long TE (Q10 A3). Placental numbers need a placenta mask: pass one wit
 
 - **The Day 2 phantom has no molecular diffusion**, only in-plane flow, so its ADC is near 0 (median 4.6 ×10⁻⁵),
   34% of voxels are negative, and the mono-exponential R² is low (median 0.26). That is the phantom, not the fit;
-  the plausibility metrics are meant for real placenta data.
+  the plausibility metrics are meant for real placenta data. On the phantom, use `--labels`: on the 4 Dec clean run,
+  static tissue gives a median ADC of −0.9 ×10⁻⁵ (70 % within ±10⁻⁴ of the truth, 0), `static_adc_ok` true.
 - **One echo time assumed.** For multi-echo ZEBRA data, select one TE first (`hannover_input.py` does); averaging
   across TE mixes T2 into the ADC.
 - σ from the Rayleigh median is exact for one-coil noise only; real multi-coil noise is non-central χ (Day 3), so

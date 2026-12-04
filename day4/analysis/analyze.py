@@ -12,8 +12,11 @@ Choices (literature: Literature/Results/Q9/Q9_quick_lookup.md, Q10/Q10_SLR.md):
     D* is not fitted: its test-retest error is > 50% with almost every method (Gurney-Champion 2018).
   - With --truth, the same fit is run on a motion-free reference and the ADC is scored against it
     (QIBA-style bias %, NRMSE, slope and R^2).
+  - With --labels (phantom_labels.py), each phantom region is scored against its own target: static tissue against
+    ADC = 0 (the phantom has no diffusion), the blood space reported apart (its decay is the flow signal).
 
-Usage:  python analyze.py --in DIR --out DIR [--mask mask.nii.gz] [--truth DIR] [--truth-shift-mm DY]
+Usage:  python analyze.py --in DIR --out DIR [--mask mask.nii.gz] [--labels labels.nii.gz] [--truth DIR]
+                          [--truth-shift-mm DY]
 No plots, no prints except a one-line summary; writes only into --out.
 """
 import argparse
@@ -26,6 +29,10 @@ import numpy as np
 from scipy import ndimage
 
 ADC_TISSUE_RANGE = (1.0e-3, 3.5e-3)   # mm^2/s, plausible placenta/fluid window (Q10 A2); reported, not enforced
+# --labels (phantom_labels.py): the pipeline phantom has no diffusion, so static tissue is scored against ADC = 0
+# and the flowing blood is reported on its own (pipeline review problem 3)
+REGIONS = {1: "static", 2: "blood", 3: "mixed"}
+STATIC_ADC_TOL = 1.0e-4               # mm^2/s: |ADC| below this counts as "0" in static tissue
 
 
 def load(d):
@@ -124,6 +131,29 @@ def stats(x, prefix):
     return {f"{prefix}_median": float(med), f"{prefix}_iqr": float(q3 - q1), f"{prefix}_mean": float(x.mean())}
 
 
+def region_scores(m, mask, labels_path):
+    """Per-region metrics on a label map (0 background, 1 static, 2 blood, 3 mixed), inside the analysis mask."""
+    lab = np.asarray(nib.load(labels_path).dataobj).astype(int)
+    lab = lab.reshape(mask.shape)[mask]
+    out = {"labels_source": labels_path, "static_adc_target": 0.0, "static_adc_tolerance": STATIC_ADC_TOL}
+    for k, name in REGIONS.items():
+        sel = lab == k
+        adc = m["adc"][sel]
+        fin = adc[np.isfinite(adc)]
+        out[f"{name}_voxels"] = int(fin.size)
+        if fin.size == 0:
+            continue
+        out.update(stats(adc, f"{name}_adc"))
+        out[f"{name}_adc_negative_fraction"] = float((fin < 0).mean())
+        if name == "static":
+            out["static_adc_within_tolerance_fraction"] = float((np.abs(fin) < STATIC_ADC_TOL).mean())
+            out["static_adc_ok"] = bool(abs(np.median(fin)) < STATIC_ADC_TOL)
+        else:
+            out[f"{name}_d_median"] = stats(m["d"][sel], "x")["x_median"]
+            out[f"{name}_f_median"] = stats(m["f"][sel], "x")["x_median"]
+    return out
+
+
 def truth_scores(adc, truth_dir, truth_shift_mm, mask, args, affine):
     """Fit the motion-free reference the same way and score the ADC against it (QIBA-style)."""
     _, tdata, tb = load(truth_dir)
@@ -154,6 +184,8 @@ def main():
     ap.add_argument("--bmax", type=float, default=1000.0, help="largest b used in the fits (s/mm^2)")
     ap.add_argument("--bmin-d", type=float, default=200.0, help="smallest b for the D fit (s/mm^2)")
     ap.add_argument("--no-floor-correction", action="store_true")
+    ap.add_argument("--labels", help="optional region map from phantom_labels.py (1 static, 2 blood, 3 mixed): "
+                                     "adds static_* (target ADC 0) and blood_* metrics")
     ap.add_argument("--truth", help="optional folder with a motion-free dwi.nii.gz + bvals to score against")
     ap.add_argument("--truth-shift-mm", type=float, default=0.0,
                     help="shift the truth along image axis j by this many mm first (day3 output: -4.39)")
@@ -197,6 +229,8 @@ def main():
         **stats(m["f"], "f"),
         "f_out_of_0_1_fraction": float(((f_fin < 0) | (f_fin > 1)).mean()) if f_fin.size else None,
     }
+    if args.labels:
+        metrics.update(region_scores(m, mask, args.labels))
     if args.truth:
         metrics.update(truth_scores(m["adc"], args.truth, args.truth_shift_mm, mask, args, img.affine))
     metrics["runtime_s"] = round(time.time() - t0, 2)

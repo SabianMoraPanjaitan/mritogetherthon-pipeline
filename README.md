@@ -319,7 +319,21 @@ The images below come from the phantom run above, not from the scan.
 
 ### What the numbers say
 
-The pipeline runs end to end, but the stage 5 fits on the phantom are not yet trustworthy. In `metrics.json`, 37 % of mask voxels have a negative ADC, the median fit R² is 0.33, and only 10 % of voxels fall in the expected tissue range (1.0 to 3.5 ×10⁻³ mm²/s). The median ADC is 4.0 ×10⁻⁵ mm²/s, far below the usual placenta values. Post-processing rejected no volumes, so the problem is probably in how the signal decays across b-values in the simulation or reconstruction, not in volume rejection. We have not found the cause yet.
+The pipeline phantom (the organisers' `ivs + outer`) has relaxation and maternal blood flow, but **no diffusion**. So the
+true ADC of static tissue is 0, and in the blood space any decay with b comes from the flow alone. Over the whole mask
+this looks broken (median ADC 4.0 ×10⁻⁵ mm²/s, 37 % negative, 10 % in the placenta range 1.0–3.5 ×10⁻³, median R² 0.33),
+but a whole-mask placenta window is the wrong yardstick for this phantom. Split by region with
+[`phantom_labels.py`](day4/analysis/phantom_labels.py) (from the phantom's spin positions), the fit gives the right answer:
+
+| Region | Voxels | ADC median (×10⁻⁵ mm²/s) | \|ADC\| < 10⁻⁴ | Negative |
+|---|---|---|---|---|
+| Static tissue (truth 0) | 144 | **−0.9** | 70 % | 56 % |
+| Blood space (flow only) | 367 | 3.3 (IQR 73) | 50 % | 40 % |
+| Mixed edge voxels | 183 | 16 | 36 % | 18 % |
+
+Static tissue fits to 0, and about half the values are negative because they scatter around a true value of 0.
+`metrics.json` now reports these as `static_*` (with `static_adc_ok`: \|median\| < 10⁻⁴) and `blood_*`. The spread in static
+tissue (IQR 1.1 ×10⁻⁴) is most likely the flow ghosts that reach it along the phase-encoding axis.
 
 ### Files
 
