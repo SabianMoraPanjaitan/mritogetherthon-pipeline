@@ -41,6 +41,17 @@ from bmatrix import b_matrices  # noqa: E402
 # Switch for spectrally selective fat saturation (-3.4 ppm * gamma * B0 Gaussian + z spoiler) before each 90°.
 FAT_SAT = True
 
+# Diffusion encoding (--diffusion). The pipeline uses mono. The others null gradient moments of the effective
+# waveform (sign flipped after the 180°), so moving blood picks up less phase: problem 1 of the Day 5 review.
+# They also remove most of the flow decay IVIM measures (blood S(b)/S(0) 0.71 -> 0.98 at b = 750), so they are a
+# different measurement: a reference / paired acquisition, not a drop-in replacement. Check: check_moments.py.
+DIFFUSION_MODES = {
+    'mono': 'monopolar Stejskal-Tanner pair (M1 != 0)',
+    'fc': 'velocity-compensated bipolar pairs (M1 = 0, M2 != 0)',
+    'nc': 'velocity-sensitive bipolar control: same b and timing as fc, M1 != 0',
+    'm2': 'velocity- and acceleration-compensated (M1 = M2 = 0), effective [+a,-1 | 180 | +1,-a]',
+}
+
 # Dummy TRs (no ADC) before the first volume, so b = 0 is measured at the same T1 steady state as the rest.
 N_DUMMY = 2
 
@@ -93,6 +104,22 @@ def matched_volume(b, d, te, tr, tol=0.002, fat_sat=FAT_SAT):
     raise RuntimeError(f'b = {b} along {d}: measured {meas:.1f} after correction')
 
 
+def matched_te(b, dirs, te, tr):
+    """Raise TE until every volume also reaches its cross-term-corrected b (matched_volume asks up to ~2 %
+    more than the nominal b on the slice axis). Only used for the bipolar modes: mono already fits."""
+    for _ in range(20):
+        try:
+            for bi, di in {(float(x), tuple(y)) for x, y in zip(b, dirs)}:
+                matched_volume(bi, np.array(di), te, tr)
+            return te
+        except ValueError as err:
+            m = MIN_TE.search(str(err))
+            if not m:
+                raise
+            te = np.ceil(float(m.group(1)) * 10) / 1e4
+    raise RuntimeError('no TE found')
+
+
 def shortest_te(b, dirs, tr, te=40e-3, fat_sat=FAT_SAT):
     """Smallest TE (0.1 ms steps, from the level-1 error messages) that every volume reaches."""
     for _ in range(20):
@@ -115,10 +142,16 @@ def main():
     ap.add_argument('--tr', default=1.5, type=float, help='TR per volume [s] (default 1.5)')
     ap.add_argument('--te', default=None, type=float, help='TE [s] (default: shortest for the largest b)')
     ap.add_argument('--dummy', default=N_DUMMY, type=int, help=f'dummy TRs without ADC first (default {N_DUMMY})')
+    ap.add_argument('--diffusion', default='mono', choices=DIFFUSION_MODES,
+                    help='diffusion encoding (default mono, the pipeline protocol): ' +
+                         '; '.join(f'{k}: {v}' for k, v in DIFFUSION_MODES.items()))
     args = ap.parse_args()
+    level1._DIFF_MODE = args.diffusion
 
     b, dirs = read_protocol(args.protocol)
     te = args.te or shortest_te(b, dirs, args.tr)
+    if args.diffusion != 'mono' and not args.te:
+        te = matched_te(b, dirs, te, args.tr)
     print(f'{len(b)} volumes, b = {sorted(set(b.tolist()))} s/mm^2, TE = {te * 1e3:.1f} ms, '
           f'TR = {args.tr} s, fat_sat = {"on" if FAT_SAT else "off"}, dummy TRs = {args.dummy}')
 

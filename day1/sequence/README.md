@@ -43,3 +43,25 @@ python verify_volumes.py       # every volume: b from the waveforms vs bvals/bve
 - **Directions** are in the sequence frame: x = readout, y = phase encoding, z = slice.
 - **No acceleration.** Partial Fourier is 0.75; reconstruct it by zero filling, as the
   contract asks.
+
+## Diffusion encoding modes (Day 5, problem 1)
+
+`make_sequence.py --diffusion mono|fc|nc|m2`. **The pipeline uses `mono` (the default), unchanged:** with the
+default mode the written `sequence.seq` is byte-identical to main.
+
+| Mode | Effective waveform | Moments | Static tissue S(b750)/S(0), x / y / z |
+|---|---|---|---|
+| `mono` | Stejskal–Tanner pair | M1 ≠ 0 | 1.057 / 1.148 / 1.000 |
+| `fc` | two bipolar pairs, `+- \| -+` | M1 = 0, M2 ≠ 0 | 1.037 / 1.049 / 1.000 |
+| `nc` | `+- \| +-`: same b and timing as `fc`, velocity-sensitive control | M1 ≠ 0 | (at TE 67.2 ms: 1.091 / 1.127 / 1.016) |
+| `m2` | `+a,-1 \| 180 \| +1,-a`, odd about the 180°, a = (h + w/2)/(h + 3w/2) | M1 = M2 = 0 | **1.012 / 1.021 / 1.000** |
+
+Mini protocol (b0, b750 x/y/z, b200 x/y), same phantom and recon, TE 84.5 ms (the `m2` minimum), no noise; target
+1.00. Problem 1 (static tissue too bright at b > 0) comes from the phase moving blood picks up in the diffusion
+gradients: velocity (M1) and acceleration (M2). Nulling both removes it to within 1–2 %, and the background ghosting
+with it. (z = 1.000 here because these test sequences also had the problem 2 dummy-phase fix.)
+
+**Not a drop-in fix:** the same nulling removes the flow decay of the blood, which is what IVIM measures (blood
+S(b750)/S(0) 0.71 → 0.98). `fc` and `m2` are a reference acquisition to pair with `mono` (the difference is the
+flow signal), not a replacement. Check any build with
+`python check_moments.py OUT/sequence.seq OUT/bvals OUT/bvecs` (b, M0, M1, M2 per volume from the waveform).

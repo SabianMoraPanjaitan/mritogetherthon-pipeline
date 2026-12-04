@@ -71,6 +71,8 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+import os as _os
+_DIFF_MODE = _os.environ.get('DIFF_MODE', 'mono')   # mono | fc | nc | m2: diffusion encoding (make_sequence.py --diffusion sets it)
 import pypulseq as pp
 from pypulseq.make_sigpy_pulse import sigpy_n_seq
 
@@ -1066,6 +1068,32 @@ def main(
         # ║  powers in Python: x**2
         # ╚═════════════════════════════════════════════════════════════════════════════════════
         b = (2 * np.pi * g) ** 2 * (smallDelta**2 * (bigDelta - smallDelta / 3) + rise**3 / 30 - smallDelta * rise**2 / 6)
+        if _DIFF_MODE == 'm2':
+            lobe = np.floor((rise + flat + rise) / 2 / rast) * rast
+            if lobe - 2 * rise < 0:
+                return 0.0
+            h = dCr + dRef / 2
+            a = (h + lobe / 2) / (h + 1.5 * lobe)
+            dt = 1e-7
+            t = np.arange(0, 4 * lobe + 2 * h, dt)
+            def trap(tt):
+                return np.clip(np.minimum(tt / rise, (lobe - tt) / rise), 0, 1) * ((tt >= 0) & (tt <= lobe))
+            t3 = 2 * lobe + 2 * h
+            gw = g * (a * trap(t) - trap(t - lobe) + trap(t - t3) - a * trap(t - t3 - lobe))
+            k = np.cumsum(gw) * dt
+            return (2 * np.pi) ** 2 * np.sum(k ** 2) * dt * 1e-6
+        if _DIFF_MODE in ('fc', 'nc'):          # two bipolar pairs: k returns to 0 after each pair
+            lobe = np.floor((rise + flat + rise) / 2 / rast) * rast
+            flatL = lobe - 2 * rise
+            if flatL < 0:
+                return 0.0
+            dt = 1e-7
+            t = np.arange(0, 2 * lobe, dt)
+            def trap(tt):
+                return np.clip(np.minimum(tt / rise, (lobe - tt) / rise), 0, 1) * ((tt >= 0) & (tt <= lobe))
+            gw = g * (trap(t) - trap(t - lobe))
+            k = np.cumsum(gw) * dt
+            b = 2 * (2 * np.pi) ** 2 * np.sum(k ** 2) * dt
         return b * 1e-6
 
     # Approach: use the longest possible gradients at full amplitude -> bMax. If bMax >= b_value, keep
@@ -1101,6 +1129,32 @@ def main(
                 # ║  flat top flatDiff
                 # ╚═════════════════════════════════════════════════════════════════════════════════════
                 diffGrads.append(pp.make_trapezoid(channel=ch, amplitude=gDiff * n, rise_time=riseDiff, flat_time=flatDiff, system=system))
+        if _DIFF_MODE == 'm2':
+            lobe = np.floor((2 * riseDiff + flatDiff) / 2 / rast) * rast
+            flatL = lobe - 2 * riseDiff
+            hM2 = dCr + dRef / 2
+            aM2 = (hM2 + lobe / 2) / (hM2 + 1.5 * lobe)
+            def lobes(scale):
+                return [pp.make_trapezoid(channel=ch, amplitude=scale * gDiff * n, rise_time=riseDiff, flat_time=flatL,
+                                          system=system) for ch, n in zip('xyz', diffDir) if abs(n) > 1e-6]
+            diffHalf1 = [lobes(aM2), lobes(-1.0)]
+            diffHalf2 = [lobes(-1.0), lobes(aM2)]
+            dDiff = 2 * lobe
+            print(f'm2 mode: outer/inner lobe ratio a = {aM2:.4f}, h = {hM2 * 1e3:.3f} ms, lobe = {lobe * 1e3:.3f} ms')
+        elif _DIFF_MODE in ('fc', 'nc'):
+            lobe = np.floor((2 * riseDiff + flatDiff) / 2 / rast) * rast
+            flatL = lobe - 2 * riseDiff
+            diffPos = [pp.make_trapezoid(channel=ch, amplitude=gDiff * n, rise_time=riseDiff, flat_time=flatL, system=system)
+                       for ch, n in zip('xyz', diffDir) if abs(n) > 1e-6]
+            diffNeg = [pp.make_trapezoid(channel=ch, amplitude=-gDiff * n, rise_time=riseDiff, flat_time=flatL, system=system)
+                       for ch, n in zip('xyz', diffDir) if abs(n) > 1e-6]
+            diffHalf1 = [diffPos, diffNeg]
+            # real gradients after the 180: fc repeats (+,-) -> effective (-,+), m1 cancels;
+            # nc plays (-,+) -> effective (+,-), m1 adds
+            diffHalf2 = [diffPos, diffNeg] if _DIFF_MODE == 'fc' else [diffNeg, diffPos]
+            dDiff = 2 * lobe
+        else:
+            diffHalf1 = diffHalf2 = [diffGrads]
         print(f'diffusion: b = {b_value} s/mm^2, dir = {np.round(diffDir, 3)}, '
               f'G = {gDiff / system.gamma * 1e3:.1f} mT/m, delta = {(riseDiff + flatDiff) * 1e3:.2f} ms, '
               f'Delta = {bigDelta * 1e3:.2f} ms')
@@ -1238,9 +1292,12 @@ def main(
                 seq.add_block(navRew)
 
             # --- 1st diffusion gradient ---
+            if _DIFF_MODE == 'm2' and diffGrads and delayTE1 > 0:
+                seq.add_block(pp.make_delay(delayTE1))
             if diffGrads:
-                seq.add_block(*diffGrads)
-            if delayTE1 > 0:
+                for _blk in diffHalf1:
+                    seq.add_block(*_blk)
+            if delayTE1 > 0 and not (_DIFF_MODE == 'm2' and diffGrads):
                 seq.add_block(pp.make_delay(delayTE1))
 
             # --- refocusing with crushers ---
@@ -1254,7 +1311,8 @@ def main(
 
             # --- 2nd diffusion gradient (same sign: the 180° inverts the phase) ---
             if diffGrads:
-                seq.add_block(*diffGrads)
+                for _blk in diffHalf2:
+                    seq.add_block(*_blk)
             if delayTE2 > 0:
                 seq.add_block(pp.make_delay(delayTE2))
 
