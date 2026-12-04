@@ -283,7 +283,57 @@ for d in ~/data/zebra-placenta/team05_analysis/te*; do python3 day4/analysis/ana
 
 ## Day 5 · Full pipeline
 
-*To do: `run_pipeline.sh` at the root runs every stage end to end.*
+`run_pipeline.sh` at the root runs all five stages in order, with no arguments and no manual steps:
+
+    sequence -> simulation -> reconstruction -> post-processing -> analysis
+
+Each stage reads the previous stage's files from `~/data/team05_pipeline_run` and writes its own there (the stage contracts are in `stages/*/README.md`).
+
+### Timing
+
+We ran it the way the organisers will: a fresh home folder holding only `team/` (a clone of `main` at `191e3f0`) and `material/`, a throwaway container on the latest environment image (`c3d462d`), and `bash team/run_pipeline.sh` with no arguments. It exited 0 after 1051 s (17 min 31 s), container start included.
+
+| Stage | Wall time | Peak memory |
+|---|---|---|
+| 1. Sequence | 132.1 s | 749 MB |
+| 2. Simulation | 864.9 s | 3322 MB |
+| 3. Reconstruction | 21.1 s | 100 MB |
+| 4. Post-processing | 28.8 s | 226 MB |
+| 5. Analysis | 0.9 s | 104 MB |
+
+The simulation is 82 % of the runtime and sets the memory peak. Every stage runs with `OMP_NUM_THREADS=1`, because on Day 3 thread oversubscription made MP-PCA denoising take 46 min instead of 77 s.
+
+### What each stage produces
+
+The images below come from the phantom run above, not from the scan.
+
+![Stage 1: k-space samples of one volume and the b-value of each of the 52 volumes](docs/figures/day5_stage1_sequence.png)
+
+![Stage 2: raw signal of the first simulated volume](docs/figures/day5_stage2_simulation.png)
+
+![Stage 3: reconstructed images at b = 0, 200 and 1000 s/mm²](docs/figures/day5_stage3_reconstruction.png)
+
+![Stage 4: the same b-values after motion correction](docs/figures/day5_stage4_postprocessing.png)
+
+![Stage 5: ADC, D and f maps inside the automatic mask](docs/figures/day5_stage5_analysis.png)
+
+### What the numbers say
+
+The pipeline runs end to end, but the stage 5 fits on the phantom are not yet trustworthy. In `metrics.json`, 37 % of mask voxels have a negative ADC, the median fit R² is 0.33, and only 10 % of voxels fall in the expected tissue range (1.0 to 3.5 ×10⁻³ mm²/s). The median ADC is 4.0 ×10⁻⁵ mm²/s, far below the usual placenta values. Post-processing rejected no volumes, so the problem is probably in how the signal decays across b-values in the simulation or reconstruction, not in volume rejection. We have not found the cause yet.
+
+### Files
+
+| File | What it does |
+|---|---|
+| [`run_pipeline.sh`](run_pipeline.sh) | runs all five stages, times each one, writes `timing.log` |
+| [`day5/make_readme_figures.py`](day5/make_readme_figures.py) | the five figures above, from a pipeline run |
+
+### Run it
+
+```bash
+sh ~/team/run_pipeline.sh                      # ~18 min, writes ~/data/team05_pipeline_run
+python3 ~/team/day5/make_readme_figures.py     # the five figures (inside the container)
+```
 
 ---
 
