@@ -239,7 +239,9 @@ def run_check(seq_file, milestone=0, max_grad=90, max_slew=130):
     nRep = int(np.max(labels['REP'])) + 1 if 'REP' in labels else 1
     nSl = nExc // nRep
     check(nSl == nSlicesDef, f'{nSl} excitation(s) per repetition, NSlices = {nSlicesDef}')
-    check(abs(seq.duration()[0] - nRep * tr) < 1e-4, f'total duration {seq.duration()[0]:.3f} s = n_reps x TR',
+    nDummy = int(get_def(seq, 'DummyScans') or 0)      # dummy TRs without ADC (make_sequence.py) also take a TR
+    check(abs(seq.duration()[0] - (nRep + nDummy) * tr) < 1e-4,
+          f'total duration {seq.duration()[0]:.3f} s = (n_reps + {nDummy} dummy) x TR',
           'delayTR = tr / n_slices - (duration of one slice)')
     if nSl > 1 or ms >= 4:
         if not check(nSl > 1, 'more than one slice', 'milestone 4 needs n_slices > 1'):
