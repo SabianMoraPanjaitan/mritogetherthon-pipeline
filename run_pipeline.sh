@@ -6,8 +6,13 @@
 # Run inside the container, from anywhere:   sh ~/team/run_pipeline.sh [OUT_DIR]
 # Every stage reads and writes the stage contract files (stages/*/README.md) in OUT_DIR.
 # Runtime and peak memory break ties in the final ranking: each stage is timed with python.
+#
+# Noise (Day 5 problem 4): the simulation holds none, so a complex Gaussian noise of sigma NOISE_SIGMA (k-space
+# units, per channel) is added to the raw data after it. 107 gives SNR 25 at b = 0 in the phantom (day5/noise/).
+# NOISE_SIGMA=0 sh run_pipeline.sh  runs noise-free (to test that static tissue equals b = 0), and skips denoising.
 set -eu
 export OMP_NUM_THREADS=1          # one thread per process: avoids the oversubscription found on Day 3
+NOISE_SIGMA="${NOISE_SIGMA:-107}"
 REPO="$(cd "$(dirname "$0")" && pwd)"
 OUT="${1:-$HOME/data/team05_pipeline_run}"
 mkdir -p "$OUT"
@@ -27,9 +32,12 @@ sys.exit(rc)' "$name" "$LOG" "$@"
 # 1. Sequence (day 1): -> sequence.seq, bvals, bvecs
 stage sequence python3 "$REPO/day1/sequence/make_sequence.py" --out "$OUT"
 
-# 2. Simulation (day 2): sequence.seq + phantom -> raw.mrd
+# 2. Simulation (day 2): sequence.seq + phantom -> raw_clean.mrd (noise-free), + noise -> raw.mrd
+#    raw_clean.mrd stays as a ground truth: day5/noise/check_noise.py scores the noise and the denoising with it
 stage simulation julia --project=/opt/julia/env "$REPO/day2/simulation/make_raw.jl" \
-  "$OUT/sequence.seq" "$OUT/bvals" "$OUT/raw.mrd"
+  "$OUT/sequence.seq" "$OUT/bvals" "$OUT/raw_clean.mrd"
+stage noise python3 "$REPO/day2/simulation/add_noise.py" "$OUT/raw_clean.mrd" "$OUT/raw.mrd" \
+  --sigma "$NOISE_SIGMA" --seed 5
 
 # 3. Reconstruction (day 2): raw.mrd -> dwi.nii.gz
 mkdir -p "$OUT/recon"
@@ -37,9 +45,15 @@ stage reconstruction python3 "$REPO/day2/reconstruction/reconstruct_dwi.py" "$OU
   --seq "$OUT/sequence.seq" --bvals "$OUT/bvals"
 cp "$OUT/bvals" "$OUT/bvecs" "$OUT/recon/"
 
-# 4. Post-processing (day 3): motion correction + rejection -> corrected dwi.nii.gz, bvals, bvecs
-#    TODO (Day 5): add the Day 3 denoising recipe (genpca + noise-floor correction) after motion correction
-stage postprocessing python3 "$REPO/day3/motion/motion_correct.py" --in "$OUT/recon" --out "$OUT/post" --method b0
+# 4. Post-processing (day 3): denoising, then motion correction + rejection -> corrected dwi.nii.gz, bvals, bvecs
+#    Denoising first: against the noise-free run it beat denoising after motion correction on 3 noise seeds
+#    (resampling mixes the noise between voxels). genpca with sigma from the air: MP-PCA underestimated sigma by
+#    35 % on this reconstruction's correlated noise. No noise-floor correction here: analyze.py does it (never twice).
+DEN_SIGMA=auto; [ "$NOISE_SIGMA" = 0 ] && DEN_SIGMA=0   # noise-free run: copy (the air holds ghosts, not noise)
+stage denoising python3 "$REPO/day3/denoising/denoise_dwi.py" --dwi "$OUT/recon/dwi.nii.gz" \
+  --bvals "$OUT/recon/bvals" --bvecs "$OUT/recon/bvecs" --out "$OUT/denoised" \
+  --method genpca --sigma "$DEN_SIGMA" --no-correction
+stage postprocessing python3 "$REPO/day3/motion/motion_correct.py" --in "$OUT/denoised" --out "$OUT/post" --method b0
 
 # 5. Analysis (day 4): -> adc.nii.gz, metrics.json (+ placenta_mask.nii.gz)
 #    day4/analysis/analyze.py (Sabian): ADC, D, f maps + metrics.json
