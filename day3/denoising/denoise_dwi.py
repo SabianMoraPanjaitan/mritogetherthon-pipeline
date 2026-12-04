@@ -23,7 +23,7 @@ import nibabel as nib
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mppca_hannover import estimate_L, first_moment_correct  # noqa: E402
+from noise_floor import estimate_L, first_moment_correct  # noqa: E402  (numpy/scipy only)
 
 
 def air_noise(dwi, bvals):
