@@ -64,4 +64,8 @@ stage labels python3 "$REPO/day4/analysis/phantom_labels.py" --like "$OUT/recon/
 stage analysis python3 "$REPO/day4/analysis/analyze.py" --in "$OUT/post" --out "$OUT/analysis" \
   --labels "$OUT/labels.nii.gz"
 
+# 6. QC flags (task 11): adds a "qc" block to analysis/metrics.json (+ analysis/qc.json). Each check keeps its value,
+#    limit and status (pass / flag / not_applicable / missing); it informs and never stops the run.
+stage qc python3 "$REPO/day4/qc/pipeline_flags.py" --run "$OUT"
+
 echo; echo "=== timing (wall s, peak KB)"; cat "$LOG"
