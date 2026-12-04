@@ -352,3 +352,15 @@ python3 ~/team/day5/make_readme_figures.py     # the five figures (inside the co
 ---
 
 *AI tools were used for the literature review and to help write the code. All cells were run and all results were checked by the team.*
+
+
+## Short-protocol validation (Problems 2 + 6)
+
+The 25-volume candidate (21 diffusion-weighted + 4 b0) completed
+the full local noisy pipeline in **401.9 s**, peak **3.24 GiB**,
+exit 0, with all 25 volumes retained.
+This used a fresh output directory, not a fresh-HOME no-argument test.
+The first-b0 offset remains unresolved; averaging changed the reference.
+The short design does not identify a full diffusion tensor.
+
+[Protocol, measured timings, b0 comparisons and limitations](day5/short_protocol/README.md).
