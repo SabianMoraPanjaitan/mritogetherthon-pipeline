@@ -9,10 +9,12 @@
 #
 # Noise (Day 5 problem 4): the simulation holds none, so a complex Gaussian noise of sigma NOISE_SIGMA (k-space
 # units, per channel) is added to the raw data after it. 107 gives SNR 25 at b = 0 in the phantom (day5/noise/).
+# DIFFUSION=m2 sh run_pipeline.sh  builds the flow-compensated reference (problem 1: no flow artefact, but no IVIM flow decay).
 # NOISE_SIGMA=0 sh run_pipeline.sh  runs noise-free (to test that static tissue equals b = 0), and skips denoising.
 set -eu
 export OMP_NUM_THREADS=1          # one thread per process: avoids the oversubscription found on Day 3
 NOISE_SIGMA="${NOISE_SIGMA:-107}"
+DIFFUSION="${DIFFUSION:-mono}"   # mono (default) | m2: velocity+acceleration-compensated encoding (problem 1)
 REPO="$(cd "$(dirname "$0")" && pwd)"
 OUT="${1:-$HOME/data/team05_pipeline_run}"
 mkdir -p "$OUT"
@@ -30,7 +32,7 @@ sys.exit(rc)' "$name" "$LOG" "$@"
 }
 
 # 1. Sequence (day 1): -> sequence.seq, bvals, bvecs
-stage sequence python3 "$REPO/day1/sequence/make_sequence.py" --out "$OUT"
+stage sequence python3 "$REPO/day1/sequence/make_sequence.py" --out "$OUT" --diffusion "$DIFFUSION"
 
 # 2. Simulation (day 2): sequence.seq + phantom -> raw_clean.mrd (noise-free), + noise -> raw.mrd
 #    raw_clean.mrd stays as a ground truth: day5/noise/check_noise.py scores the noise and the denoising with it

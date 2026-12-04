@@ -364,3 +364,29 @@ The first-b0 offset remains unresolved; averaging changed the reference.
 The short design does not identify a full diffusion tensor.
 
 [Protocol, measured timings, b0 comparisons and limitations](day5/short_protocol/README.md).
+
+## Problem 1: flow-compensated reference run
+
+Static tissue reads brighter at b > 0 (it should equal b = 0: the phantom has no diffusion). Cause: the moving blood
+picks up phase in the diffusion gradients, from its velocity (about 2/3) and acceleration (most of the rest), and that
+signal ghosts along the phase-encode axis onto static tissue. Readout motion, crushers and partial Fourier were
+tested and ruled out as the main cause.
+
+`DIFFUSION=m2 sh run_pipeline.sh OUT` builds the same protocol with velocity- and acceleration-compensated encoding
+(M1 = M2 = 0). **The default run is unchanged (mono)**: compensation also removes the flow decay IVIM measures, so
+m2 is a reference run to pair with the default one, not a replacement. `day1/sequence/compare_modes.py MONO M2`
+compares the two.
+
+Full pipeline, 25-volume protocol, noise-free (`NOISE_SIGMA=0`), both runs exit 0 and QC pass:
+
+| b | static S(b)/S(0), mono | static, **m2** | blood, mono | blood, m2 | flow signal (pair) |
+|---|---|---|---|---|---|
+| 10 | 1.062 | **1.002** | 0.989 | 0.999 | 0.990 |
+| 200 | 1.035 | **1.011** | 0.912 | 0.988 | 0.923 |
+| 500 | 1.051 | **1.011** | 0.880 | 0.984 | 0.894 |
+| 750 | 1.053 | **1.011** | 0.859 | 0.987 | 0.870 |
+| max off 1.00 | 6.2 % | **1.1 %** | | | |
+
+m2 meets the done-check (static within 1.00 ± 0.02). The blood keeps ~99 % of its signal in m2, so the flow signal
+is the mono / m2 ratio. Cost: TE and the sequence build are longer (sequence stage 131 s against 71 s).
+Details: `team05-pipeline-problems-v3.pdf`, problem 1.
