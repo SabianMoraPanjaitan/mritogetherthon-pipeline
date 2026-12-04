@@ -43,6 +43,10 @@ stage postprocessing python3 "$REPO/day3/motion/motion_correct.py" --in "$OUT/re
 
 # 5. Analysis (day 4): -> adc.nii.gz, metrics.json (+ placenta_mask.nii.gz)
 #    day4/analysis/analyze.py (Sabian): ADC, D, f maps + metrics.json
-stage analysis python3 "$REPO/day4/analysis/analyze.py" --in "$OUT/post" --out "$OUT/analysis"
+#    The phantom has no diffusion: phantom_labels.py marks static tissue (true ADC 0) and the blood space (flow only),
+#    so metrics.json scores each against its own target (static_*, blood_*). Scoring only, not a pipeline stage.
+python3 "$REPO/day4/analysis/phantom_labels.py" --like "$OUT/recon/dwi.nii.gz" --out "$OUT/labels.nii.gz"
+stage analysis python3 "$REPO/day4/analysis/analyze.py" --in "$OUT/post" --out "$OUT/analysis" \
+  --labels "$OUT/labels.nii.gz"
 
 echo; echo "=== timing (wall s, peak KB)"; cat "$LOG"
