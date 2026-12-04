@@ -25,10 +25,15 @@ registration still finds small spurious shifts (median 0.11 mm, max 0.63 mm on t
 4 Dec phantom), and resampling with them changed every volume by 1-4 %. So if the
 largest 95th-percentile displacement over the mask, across all volumes, is below
 --still-threshold voxels (default 0.25 = 0.94 mm), the series is treated as still and
-every volume is copied unchanged; flagging and rejection run as before. Day 3's
-breathing run has d95 median 2.66 mm, so the guard stays off there. The threshold is
-our engineering choice, tested on these two runs only
-(Literature/Results/Q7/P5/P5_SYNTHESIS.md).
+every volume is copied unchanged; flagging and rejection run as before. Volumes
+already flagged by the signal-drop test do not count in this decision: they are
+rejected anyway, and a dark volume's registration is the least reliable, so one dropout
+must not switch the guard off for the whole series. Day 3's breathing run has d95
+median 2.66 mm, so the guard stays off there. The threshold is our engineering choice,
+tested on our runs only (Literature/Results/Q7/P5/P5_SYNTHESIS.md). Known limit: one
+real twitch above the threshold still switches the guard off, and then every volume is
+resampled as before (deciding per volume instead was slightly worse on the breathing
+run: NRMSE 0.0531 -> 0.0548).
 
 --interp bspline resamples moved volumes with a cubic B-spline (as eddy, MRtrix3 and
 TORTOISE do), clamped at 0. Not the default: on Day 3's breathing run it lowers NRMSE
@@ -147,7 +152,9 @@ def d95_mm(disp, mask):
     """Per-volume 95th percentile of the displacement magnitude (mm) inside the mask.
     disp: (nv, 2, Ni, Nj) as returned by displacement()."""
     mag = np.hypot(disp[:, 0], disp[:, 1])
-    return np.array([np.percentile(m[mask], 95) for m in mag])
+    if not mask.any():                      # nothing to measure: report no displacement
+        return np.zeros(len(mag))
+    return np.percentile(mag[:, mask], 95, axis=1)
 
 
 def rotation_angle(tx):
@@ -343,12 +350,17 @@ def correct(data, bvals, bvecs, affine, method, log=print, interp="linear",
 
     # still-series guard: if no volume moves by more than still_voxels, the found
     # transforms are registration noise, so keep the data exactly as it was
-    voxel_mm = float(min(abs(affine[0, 0]), abs(affine[1, 1])))
-    d95 = d95_mm(np.stack([np.stack(displacement(t, ref)) for t in txs]), mask)
-    still = method != "none" and still_voxels > 0 and d95.max() < still_voxels * voxel_mm
-    log(f"d95 displacement: median {np.median(d95):.2f} mm, max {d95.max():.2f} mm "
-        f"(guard {still_voxels * voxel_mm:.2f} mm) -> "
-        + ("still series, volumes copied unchanged" if still else "volumes resampled"))
+    # (signal-drop volumes are left out of the decision: they are rejected anyway)
+    still, d95 = False, np.zeros(nv)
+    if method != "none" and still_voxels > 0:
+        voxel_mm = float(np.linalg.norm(affine[:3, :2], axis=0).min())   # in-plane voxel size, any orientation
+        d95 = d95_mm(np.stack([np.stack(displacement(t, ref)) for t in txs]), mask)
+        decide = d95[~flagged] if (~flagged).any() else d95
+        still = bool(decide.max() < still_voxels * voxel_mm)
+        log(f"d95 displacement: median {np.median(decide):.2f} mm, max {decide.max():.2f} mm "
+            f"over {decide.size} volumes ({int(flagged.sum())} signal-drop volumes left out; "
+            f"guard {still_voxels * voxel_mm:.2f} mm) -> "
+            + ("still series, volumes copied unchanged" if still else "volumes resampled"))
     if still:
         txs = [sitk.Euler2DTransform(identity) for _ in range(nv)]
         corrected = data.copy()
@@ -402,6 +414,8 @@ def main():
     ap.add_argument("--still-threshold", type=float, default=STILL_VOXELS,
                     help="still-series guard in voxels of max d95 displacement; 0 = off")
     a = ap.parse_args()
+    if a.still_threshold < 0:
+        ap.error("--still-threshold must be >= 0 (0 = guard off)")
 
     img = nib.load(os.path.join(a.inp, "dwi.nii.gz"))
     data = img.get_fdata()[:, :, 0, :]
