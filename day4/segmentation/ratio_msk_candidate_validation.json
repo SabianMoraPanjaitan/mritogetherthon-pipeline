@@ -94,5 +94,20 @@
     ],
     "ratio_unchanged_without_qc": true,
     "remaining_question": "Effects of changes in MSK and the upstream KMeans candidate have not been fully separated."
+  },
+  "review_fix": {
+    "change": "Convert initial_mask to boolean at function entry",
+    "checks": {
+      "Boolean": {
+        "matches_baseline": true,
+        "different_voxels": 0,
+        "mask_voxels": 13360
+      },
+      "Integer 0/1": {
+        "matches_baseline": true,
+        "different_voxels": 0,
+        "mask_voxels": 13360
+      }
+    }
   }
 }

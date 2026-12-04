@@ -69,7 +69,8 @@ mask = segment_ratio_msk(
 ```
 
 The three input arrays must already be prepared.
-The initial mask must be boolean. The output is boolean.
+The initial mask is converted to boolean; boolean and 0/1 integer
+masks are supported. The output is boolean.
 The caller must check image geometry; this array-level function
 does not inspect NIfTI affines.
 

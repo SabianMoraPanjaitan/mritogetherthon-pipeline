@@ -17,6 +17,7 @@ def segment_ratio_msk(
     model_settings,
     exclusion_probability=0.95,
 ):
+    initial_mask = np.asarray(initial_mask, dtype=bool)
     finite = np.isfinite(ratio) & np.isfinite(msk_map)
     domain = initial_mask & finite
     core = (

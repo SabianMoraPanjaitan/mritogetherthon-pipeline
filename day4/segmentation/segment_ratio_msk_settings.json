@@ -38,7 +38,19 @@
     "matches_notebook": true,
     "different_voxels": 0,
     "mask_voxels": 13360,
-    "module_sha256": "5fd70b1ffa258d1490f6c79c7665f5380dc962644e2368e6d725cb7278324023"
+    "module_sha256": "6826b9142e0e3f41fa7bdca01e512108b4e8a6434acf4a725ad1d6e848396728",
+    "input_type_checks": {
+      "Boolean": {
+        "matches_baseline": true,
+        "different_voxels": 0,
+        "mask_voxels": 13360
+      },
+      "Integer 0/1": {
+        "matches_baseline": true,
+        "different_voxels": 0,
+        "mask_voxels": 13360
+      }
+    }
   },
   "versions": {
     "numpy": "2.5.4",
